@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -22,10 +23,8 @@ func TestEndToEndBootDirectoryResolveAndLoopbackHLSProxy(t *testing.T) {
 	upstream = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/":
-			_, _ = w.Write([]byte(`<a class="card" href="/league/nbastreams"><div class="card-title">NBA Streams</div></a>`))
-		case "/league/nbastreams":
-			_, _ = w.Write([]byte(`<h2>Wednesday, November 11, 2026</h2><a class="card" href="/stream/warriors-vs-lakers"><div class="card-title">Warriors vs Lakers</div><div class="card-subtitle">Start time: 7:00 PM ET</div></a>`))
-		case "/stream/warriors-vs-lakers":
+			_, _ = w.Write([]byte(`<a href="/event/warriors-vs-lakers"><h3>Warriors vs Lakers</h3><p>November 11, 2026, 7:00 PM (ET)</p></a>`))
+		case "/event/warriors-vs-lakers":
 			_, _ = w.Write([]byte(`<script>const allStreams = [{"value":"` + upstream.URL + `/embed/1"}];</script>`))
 		case "/embed/1":
 			_, _ = w.Write([]byte(`<script>const DIRECT_STREAM_URL = "` + upstream.URL + `/hls/master.m3u8";</script>`))
@@ -102,8 +101,26 @@ func TestEndToEndBootDirectoryResolveAndLoopbackHLSProxy(t *testing.T) {
 		t.Fatalf("unexpected leagues payload: %+v", leaguesPayload)
 	}
 
+	// Fetch the NBA games via API
+	reqEvents, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/events?league=%s", srv.Port(), url.QueryEscape(leaguesPayload.Leagues[0].URL)), nil)
+	reqEvents.Header.Set("X-Crackstreams-Token", srv.Token())
+	respEvents, err := http.DefaultClient.Do(reqEvents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var eventsPayload struct {
+		Events []struct {
+			Title string `json:"title"`
+		} `json:"events"`
+	}
+	_ = json.NewDecoder(respEvents.Body).Decode(&eventsPayload)
+	respEvents.Body.Close()
+	if len(eventsPayload.Events) != 1 || eventsPayload.Events[0].Title != "Warriors vs Lakers" {
+		t.Fatalf("unexpected events payload: %+v", eventsPayload)
+	}
+
 	// Resolve watch page via API
-	resolveBody, _ := json.Marshal(map[string]any{"url": upstream.URL + "/stream/warriors-vs-lakers"})
+	resolveBody, _ := json.Marshal(map[string]any{"url": upstream.URL + "/event/warriors-vs-lakers"})
 	reqResolve, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/api/resolve", srv.Port()), bytes.NewReader(resolveBody))
 	reqResolve.Header.Set("X-Crackstreams-Token", srv.Token())
 	reqResolve.Header.Set("Content-Type", "application/json")

@@ -45,19 +45,17 @@ enum DirectoryError: LocalizedError {
     }
 }
 
-/// Reads the league and game listings from a Crackstreams-style site. Only same-site
-/// `/league/` and `/stream/` links are returned, so ads and partner sites never appear.
+/// Reads the NBA schedule from nbafire.net. Only same-site `/event/` links are returned, so ads and
+/// partner sites never appear. The site covers one sport, so the browser shows a single NBA league.
 enum StreamDirectory {
-    static let home = URL(string: "https://crackstreams.mx/")!
+    static let home = URL(string: "https://nbafire.net/")!
     /// How long after its listed start a game is treated as live.
     static let liveWindow: TimeInterval = 4 * 60 * 60
     /// The site posts links about an hour before the start time.
     static let linkLeadTime: TimeInterval = 60 * 60
 
     static func leagues(from home: URL) async throws -> [DirectoryLeague] {
-        let leagues = parseLeagues(try await page(home), base: home)
-        guard !leagues.isEmpty else { throw DirectoryError.noLeagues }
-        return leagues
+        [DirectoryLeague(name: "NBA", url: home, logo: nil)]
     }
 
     static func events(in league: DirectoryLeague) async throws -> [DirectoryEvent] {
@@ -79,49 +77,38 @@ enum StreamDirectory {
         return body
     }
 
-    static func parseLeagues(_ html: String, base: URL) -> [DirectoryLeague] {
-        var cards: [DirectoryLeague] = []
-        var links: [DirectoryLeague] = []
-        for match in HTML.captures(#"<a\b([^>]*)>(.*?)</a>"#, in: HTML.removingComments(html)) {
-            guard let anchor = Anchor(attributes: match[0], inner: match[1]),
-                  let url = siteURL(anchor.href, base: base, pathContaining: "/league/") else { continue }
-            let name = leagueName(anchor.title ?? anchor.text)
-            guard !name.isEmpty else { continue }
-            let league = DirectoryLeague(name: name, url: url, logo: anchor.image.flatMap { webURL($0, base: base) })
-            if anchor.isCard { cards.append(league) } else { links.append(league) }
-        }
-
-        // Cards carry logos, so they win over navigation links with the same name.
-        var names = Set<String>()
-        var urls = Set<URL>()
-        return (cards + links).filter { league in
-            names.insert(league.name.lowercased()).inserted && urls.insert(league.url).inserted
-        }
-    }
-
+    /// Reads game cards such as
+    /// `<a href="/event/a-vs-b"><h3>A vs B</h3><p>December 14, 2026, 8:00 PM (ET)</p></a>`.
     static func parseEvents(_ html: String, base: URL) -> [DirectoryEvent] {
-        var day: String?
         var events: [DirectoryEvent] = []
         var seen = Set<URL>()
-        let pattern = #"<h2\b[^>]*>(.*?)</h2>|<a\b([^>]*)>(.*?)</a>"#
-        for match in HTML.captures(pattern, in: HTML.removingComments(html)) {
-            if let heading = match[0] {
-                day = HTML.plainText(heading)
-                continue
-            }
-            guard let anchor = Anchor(attributes: match[1], inner: match[2]), anchor.isCard,
-                  let url = siteURL(anchor.href, base: base, pathContaining: "/stream/"),
+        for match in HTML.captures(#"<a\b([^>]*)>(.*?)</a>"#, in: HTML.removingComments(html)) {
+            guard let attributes = match[0], let inner = match[1],
+                  let href = HTML.first(#"\bhref\s*=\s*["']([^"']+)["']"#, in: attributes),
+                  let url = siteURL(href, base: base, pathPrefix: "/event/"),
                   seen.insert(url).inserted else { continue }
-            let title = anchor.title ?? anchor.text
+            let title = HTML.first(#"<h3\b[^>]*>(.*?)</h3>"#, in: inner).map(HTML.plainText) ?? ""
             guard !title.isEmpty else { continue }
-            let startText = anchor.subtitle
-                .map { $0.replacingOccurrences(of: #"^\s*start\s*time\s*:\s*"#, with: "",
-                                               options: [.regularExpression, .caseInsensitive]) }
-                .flatMap { $0.isEmpty ? nil : $0 }
-            events.append(DirectoryEvent(title: title, url: url, day: day, startText: startText,
-                                         start: startDate(day: day, time: startText)))
+            let detail = HTML.first(#"<p\b[^>]*>(.*?)</p>"#, in: inner).map(HTML.plainText)
+            let when = detail.flatMap(eventTime)
+            events.append(DirectoryEvent(title: title, url: url, day: when?.day, startText: when?.time,
+                                         start: startDate(day: when?.day, time: when?.time)))
         }
         return events
+    }
+
+    /// Splits "December 14, 2026, 8:00 PM (ET)" into a weekday heading and "8:00 PM ET".
+    private static func eventTime(_ detail: String) -> (day: String, time: String)? {
+        let pattern = #"^([A-Za-z]+ \d{1,2}, \d{4}),?\s*(\d{1,2}:\d{2})\s*([AaPp][Mm])\s*(?:\(?([A-Za-z]{2,4})\)?)?"#
+        guard let parts = HTML.captures(pattern, in: detail).first,
+              let date = parts[0], let clock = parts[1], let meridiem = parts[2] else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "MMMM d, yyyy"
+        guard let day = formatter.date(from: date) else { return nil }
+        formatter.dateFormat = "EEEE, MMMM d, yyyy"
+        return (formatter.string(from: day), "\(clock) \(meridiem.uppercased()) \((parts[3] ?? "ET").uppercased())")
     }
 
     /// Parses a site heading such as "Wednesday, November 11, 2026" and a time such as "7:00 PM ET".
@@ -147,14 +134,9 @@ enum StreamDirectory {
         "UTC": "UTC", "GMT": "GMT"
     ]
 
-    private static func leagueName(_ text: String) -> String {
-        text.replacingOccurrences(of: #"\s+streams?$"#, with: "", options: [.regularExpression, .caseInsensitive])
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private static func siteURL(_ href: String, base: URL, pathContaining fragment: String) -> URL? {
+    private static func siteURL(_ href: String, base: URL, pathPrefix prefix: String) -> URL? {
         guard let url = webURL(href, base: base), siteHost(url) == siteHost(base),
-              url.path.lowercased().contains(fragment) else { return nil }
+              url.path.lowercased().hasPrefix(prefix) else { return nil }
         return url
     }
 
@@ -171,28 +153,6 @@ enum StreamDirectory {
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
-    private struct Anchor {
-        let href: String
-        let isCard: Bool
-        let title: String?
-        let subtitle: String?
-        let image: String?
-        let text: String
-
-        init?(attributes: String?, inner: String?) {
-            guard let attributes, let inner,
-                  let href = HTML.first(#"\bhref\s*=\s*["']([^"']+)["']"#, in: attributes) else { return nil }
-            self.href = href
-            let classes = HTML.first(#"\bclass\s*=\s*["']([^"']*)["']"#, in: attributes) ?? ""
-            isCard = classes.split(whereSeparator: \.isWhitespace).contains("card")
-            title = HTML.first(#"class\s*=\s*["']card-title["'][^>]*>(.*?)</div>"#, in: inner)
-                .map(HTML.plainText).flatMap { $0.isEmpty ? nil : $0 }
-            subtitle = HTML.first(#"class\s*=\s*["']card-subtitle["'][^>]*>(.*?)</div>"#, in: inner)
-                .map(HTML.plainText)
-            image = HTML.first(#"<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["']"#, in: inner)
-            text = HTML.plainText(inner)
-        }
-    }
 }
 
 private enum HTML {

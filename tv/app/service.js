@@ -10,7 +10,7 @@
     const port = 48641;
     const host = "127.0.0.1:" + port;
     const origin = "http://" + host;
-    const home = "https://crackstreams.mx/";
+    const home = "https://nbafire.net/";
     const token = "__TV_TOKEN__";
     const userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36";
     const signingKey = crypto.randomBytes(32);
@@ -49,7 +49,7 @@
 
     function siteURL(value, path, base = home) {
         const url = webURL(value, base);
-        return url && /^(?:www\.)?crackstreams\.mx$/i.test(url.hostname)
+        return url && /^(?:www\.)?(?:nbafire\.net|crackstreams\.mx)$/i.test(url.hostname)
             && url.pathname.toLowerCase().startsWith(path) ? url : null;
     }
 
@@ -245,31 +245,9 @@
         return decode(html.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
     }
 
-    function anchor(attributes, inner) {
-        const href = /\bhref\s*=\s*["']([^"']+)["']/i.exec(attributes);
-        if (!href) return null;
-        const classes = /\bclass\s*=\s*["']([^"']*)["']/i.exec(attributes);
-        const title = /class\s*=\s*["']card-title["'][^>]*>([\s\S]*?)<\/div>/i.exec(inner);
-        const subtitle = /class\s*=\s*["']card-subtitle["'][^>]*>([\s\S]*?)<\/div>/i.exec(inner);
-        return { href: href[1], card: Boolean(classes && classes[1].split(/\s+/).includes("card")),
-            title: (title && plain(title[1])) || plain(inner), subtitle: subtitle ? plain(subtitle[1]) : "" };
-    }
-
-    function leagues(html) {
-        const links = [], cards = [];
-        for (const match of html.replace(/<!--[\s\S]*?-->/g, "").matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
-            const entry = anchor(match[1], match[2]);
-            const url = entry && siteURL(entry.href, "/league/");
-            const name = entry && entry.title.replace(/\s+streams?$/i, "").trim();
-            if (url && name) (entry.card ? cards : links).push({ name, url: url.href });
-        }
-        const names = new Set(), urls = new Set();
-        return [...cards, ...links].filter(item => {
-            const name = item.name.toLowerCase();
-            if (names.has(name) || urls.has(item.url)) return false;
-            names.add(name); urls.add(item.url);
-            return true;
-        });
+    // The site covers one sport, so the directory is a single NBA league.
+    function leagues() {
+        return [{ name: "NBA", url: home }];
     }
 
     function eventStart(day, time) {
@@ -293,19 +271,21 @@
         } catch (_) { return null; }
     }
 
+    // Reads cards such as <a href="/event/a-vs-b"><h3>A vs B</h3><p>December 14, 2026, 8:00 PM (ET)</p></a>.
     function games(html) {
-        let day = "";
         const seen = new Set(), results = [];
-        for (const [, heading, attributes, inner] of html.replace(/<!--[\s\S]*?-->/g, "")
-            .matchAll(/<h2\b[^>]*>([\s\S]*?)<\/h2>|<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
-            if (heading !== undefined) { day = plain(heading); continue; }
-            const entry = anchor(attributes, inner);
-            const url = entry && entry.card && siteURL(entry.href, "/stream/");
-            if (!url || !entry.title || seen.has(url.href)) continue;
+        for (const [, attributes, inner] of html.replace(/<!--[\s\S]*?-->/g, "").matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
+            const href = /\bhref\s*=\s*["']([^"']+)["']/i.exec(attributes);
+            const url = href && siteURL(href[1], "/event/");
+            const heading = /<h3\b[^>]*>([\s\S]*?)<\/h3>/i.exec(inner);
+            const title = heading && plain(heading[1]);
+            if (!url || !title || seen.has(url.href)) continue;
             seen.add(url.href);
-            const time = entry.subtitle.replace(/^\s*start\s*time\s*:\s*/i, "");
-            results.push({ title: entry.title, url: url.href, detail: time || day,
-                start: eventStart(day, time), channel: /24\/7| network$/i.test(entry.title) });
+            const paragraph = /<p\b[^>]*>([\s\S]*?)<\/p>/i.exec(inner);
+            const when = paragraph && /^([A-Za-z]+ \d{1,2}, \d{4}),?\s*(\d{1,2}:\d{2})\s*([AP]M)\s*(?:\(?([A-Za-z]{2,4})\)?)?/i.exec(plain(paragraph[1]));
+            const time = when ? `${when[2]} ${when[3].toUpperCase()} ${(when[4] || "ET").toUpperCase()}` : "";
+            results.push({ title, url: url.href, detail: time, start: when ? eventStart(when[1], time) : null,
+                channel: /24\/7| network$/i.test(title) });
         }
         return results;
     }
@@ -782,17 +762,15 @@
                 case "/api/ping":
                     return json(res, 200, { ok: true });
                 case "/api/leagues": {
-                    const list = leagues((await text(new URL(home), signal)).text);
-                    if (!list.length) throw error(502, "No sports are listed on the stream site right now.");
-                    return json(res, 200, list);
+                    return json(res, 200, leagues());
                 }
                 case "/api/games": {
-                    const league = siteURL(source, "/league/");
+                    const league = siteURL(source, "/");
                     if (!league) throw error(400, "Choose a sport from the directory.");
                     return json(res, 200, games((await text(league, signal)).text));
                 }
                 case "/api/play": {
-                    const watch = siteURL(source, "/stream/");
+                    const watch = siteURL(source, "/event/") || siteURL(source, "/stream/");
                     if (!watch) throw error(400, "Choose a game from the directory.");
                     const avoid = new Set(route.searchParams.getAll("avoid").slice(0, 2).filter(id => /^[a-f0-9]{64}$/.test(id)));
                     const stream = await resolve(watch, signal, text, avoid);

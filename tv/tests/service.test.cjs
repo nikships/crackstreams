@@ -2,23 +2,25 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const service = require("../app/service.js");
 
-test("directory only returns same-site leagues and game cards", () => {
-    assert.deepEqual(service.leagues(`
-        <a href="/league/nba/">NBA</a>
-        <a class="card" href="/league/nba/"><div class="card-title">NBA Streams</div></a>
-        <a href="https://ads.example.org/league/partner">Partner</a>
-        <!-- <a href="/league/gone/">Gone</a> -->
-    `), [{ name: "NBA", url: "https://crackstreams.mx/league/nba/" }]);
+test("directory is the NBA only and returns same-site event cards", () => {
+    assert.deepEqual(service.leagues(), [{ name: "NBA", url: "https://nbafire.net/" }]);
     assert.deepEqual(service.games(`
-        <h2>Wednesday, November 11, 2026</h2>
-        <a class="card" href="/stream/team-a-team-b/">
-          <div class="card-title">Team A &amp; Team B</div><div class="card-subtitle">Start Time: 7:00 PM ET</div>
+        <!-- <a href="/event/commented-out"><h3>Gone</h3></a> -->
+        <a href="/event/miami-heat-vs-chicago-bulls" class="bg-gray-800">
+          <img src="https://a.espncdn.com/nba.png" alt="Miami Heat vs Chicago Bulls">
+          <h3 class="text-xl">
+              Miami Heat &amp; Chicago Bulls        </h3>
+          <p class="text-gray-400">
+              December 14, 2026, 8:00 PM (ET)
+          </p>
         </a>
-        <a href="/stream/not-a-card/">Not a card</a>
-        <a class="card" href="https://ads.example.org/stream/outside">Outside</a>
+        <a href="/event/miami-heat-vs-chicago-bulls"><h3>Duplicate</h3></a>
+        <a href="https://ads.example.org/event/outside"><h3>Outside</h3></a>
+        <a href="/articles"><h3>Articles</h3></a>
+        <a href="/nba-streams">NBA Streams</a>
     `), [{
-        title: "Team A & Team B", url: "https://crackstreams.mx/stream/team-a-team-b/",
-        detail: "7:00 PM ET", start: "2026-11-12T00:00:00.000Z", channel: false,
+        title: "Miami Heat & Chicago Bulls", url: "https://nbafire.net/event/miami-heat-vs-chicago-bulls",
+        detail: "8:00 PM ET", start: "2026-12-15T01:00:00.000Z", channel: false,
     }]);
     assert.equal(service.eventStart("Wednesday, July 15, 2026", "7:00 PM ET"), "2026-07-15T23:00:00.000Z");
 });
@@ -320,7 +322,7 @@ test("loopback relay streams raw MPEG-TS chunks before upstream finishes sending
         .replace("const port = 48641;", `const port = ${testPort};`)
         .replace('const token = "__TV_TOKEN__";', `const token = "${testToken}";`)
         .replace("|| url.port", "&& false")
-        .replace('/^(?:www\\.)?crackstreams\\.mx$/i', '/^(?:stream\\.example)$/i')
+        .replace('/^(?:www\\.)?(?:nbafire\\.net|crackstreams\\.mx)$/i', '/^(?:stream\\.example)$/i')
         .replace("dns.lookup(name, { family: 4, all: true }, (failure, addresses) => {",
             '((cb) => cb(null, [{ address: "127.0.0.1", family: 4 }]))((failure, addresses) => {')
         .replace("const allowed = addresses.filter(item => publicAddress(item.address));", "const allowed = addresses;");

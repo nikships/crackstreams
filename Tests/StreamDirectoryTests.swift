@@ -4,64 +4,43 @@ import XCTest
 final class StreamDirectoryTests: XCTestCase {
     private let home = URL(string: "https://watch.example/")!
 
-    func testParsesLeagueCardsAndSkipsExternalAndCommentedLinks() {
-        let html = #"""
-        <nav>
-          <!-- <a href="/category/ufc"> UFC </a> -->
-          <a href="/league/nflstreams">NFL</a>
-          <a href="/league/nbaregular66">NBA</a>
-          <a href="/league/wwestreams">WWE</a>
-          <a href="https://partner.example/">Partner</a>
-        </nav>
-        <a class="card" href="/league/nflstreams">
-          <div class="card-left"><img src="https://cdn.example/nfl.png" alt="NFL logo">
-            <div class="card-content"><div class="card-title">NFL Streams</div>
-            <div class="card-subtitle">Click to view all games</div></div></div>
-        </a>
-        <a class="card" href="/league/nbastreams">
-          <div class="card-title">NBA Streams</div>
-        </a>
-        <a class="card" href="https://footy.example/"><div class="card-title">Soccer Streams</div></a>
-        <a class="card" href="https://www.watch.example/league/f1streams"><div class="card-title">F1 &amp; Racing Streams</div></a>
-        """#
-        let leagues = StreamDirectory.parseLeagues(html, base: home)
-        XCTAssertEqual(leagues.map(\.name), ["NFL", "NBA", "F1 & Racing", "WWE"])
-        XCTAssertEqual(leagues[0].url.absoluteString, "https://watch.example/league/nflstreams")
-        XCTAssertEqual(leagues[0].logo?.absoluteString, "https://cdn.example/nfl.png")
-        XCTAssertEqual(leagues[1].url.path, "/league/nbastreams")
-        XCTAssertNil(leagues[3].logo)
+    func testListsOnlyTheNBALeague() async throws {
+        let leagues = try await StreamDirectory.leagues(from: home)
+        XCTAssertEqual(leagues, [DirectoryLeague(name: "NBA", url: home, logo: nil)])
     }
 
-    func testParsesGameCardsWithDayHeadings() {
+    func testParsesEventCardsAndSkipsExternalAndDuplicateLinks() {
         let html = #"""
-        <h1><a href="/">NBA Streams</a> and Schedule</h1>
-        <h2>Sunday, November 1, 2026</h2>  <a class="card" href="/stream/nba-24-7-live-stream">
-          <div class="card-title">NBA 24/7 Live Stream</div>
-          <div class="card-subtitle">
-            Start time: 12:00 PM ET
+        <h1 class="text-3xl font-bold">Watch Free Live NBA Streams Online</h1>
+        <!-- <a href="/event/commented-out"><h3>Gone</h3></a> -->
+        <a href="/event/miami-heat-vs-chicago-bulls" class="bg-gray-800">
+          <img src="https://a.espncdn.com/nba.png" alt="Miami Heat vs Chicago Bulls">
+          <div class="flex flex-col items-start">
+            <h3 class="text-xl font-semibold text-white">
+                Miami Heat vs Chicago Bulls        </h3>
+        <p class="text-gray-400">
+            December 14, 2026, 8:00 PM (ET)
+        </p>
           </div>
         </a>
-        <h2>Wednesday, November 11, 2026</h2>  <a class="card" href="/stream/toronto-raptors-vs-boston-celtics">
-          <div class="card-title">Toronto Raptors vs Boston Celtics</div>
-          <div class="card-subtitle">Start time: 7:00 PM ET</div>
-        </a>
-        <a class="card" href="/stream/o&#039;neil-vs-smith"><div class="card-title">O&#039;Neil vs Smith</div></a>
-        <a class="card" href="/stream/toronto-raptors-vs-boston-celtics"><div class="card-title">Duplicate</div></a>
-        <a class="card" href="https://ads.example/stream/game"><div class="card-title">Ad</div></a>
-        <footer><a href="/stream/nfl-redzone">crackstreams Redzone</a></footer>
+        <a href="/event/o&#039;neil-vs-smith"><h3>O&#039;Neil vs Smith</h3></a>
+        <a href="/event/miami-heat-vs-chicago-bulls"><h3>Duplicate</h3></a>
+        <a href="https://ads.example/event/game"><h3>Ad</h3></a>
+        <a href="/articles"><h3>Articles</h3></a>
+        <a href="/nba-streams">NBA Streams</a>
         """#
-        let events = StreamDirectory.parseEvents(html, base: URL(string: "https://watch.example/league/nbastreams")!)
-        XCTAssertEqual(events.map(\.title), ["NBA 24/7 Live Stream", "Toronto Raptors vs Boston Celtics", "O'Neil vs Smith"])
-        XCTAssertEqual(events.map(\.day), ["Sunday, November 1, 2026", "Wednesday, November 11, 2026", "Wednesday, November 11, 2026"])
-        XCTAssertEqual(events[1].url.absoluteString, "https://watch.example/stream/toronto-raptors-vs-boston-celtics")
-        XCTAssertEqual(events[1].startText, "7:00 PM ET")
-        XCTAssertNil(events[2].startText)
-        XCTAssertNil(events[2].start)
+        let events = StreamDirectory.parseEvents(html, base: home)
+        XCTAssertEqual(events.map(\.title), ["Miami Heat vs Chicago Bulls", "O'Neil vs Smith"])
+        XCTAssertEqual(events[0].url.absoluteString, "https://watch.example/event/miami-heat-vs-chicago-bulls")
+        XCTAssertEqual(events[0].day, "Monday, December 14, 2026")
+        XCTAssertEqual(events[0].startText, "8:00 PM ET")
+        XCTAssertNil(events[1].day)
+        XCTAssertNil(events[1].start)
 
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
-        // 7:00 PM EST is midnight UTC the next day.
-        XCTAssertEqual(events[1].start, calendar.date(from: DateComponents(year: 2026, month: 11, day: 12, hour: 0)))
+        // 8:00 PM EST is 1:00 AM UTC the next day.
+        XCTAssertEqual(events[0].start, calendar.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 1)))
     }
 
     func testParsesOtherTimeZonesAndRejectsUnparseableTimes() {

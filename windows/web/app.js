@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const BOOT = window.__CS_BOOT__ || { token: '', homeHost: 'crackstreams.mx', os: 'windows', hasShortcuts: false };
+  const BOOT = window.__CS_BOOT__ || { token: '', homeHost: 'nbafire.net', os: 'windows', hasShortcuts: false };
 
   // Strip launch token from URL bar while preserving session auth.
   if (window.location.search.includes('t=')) {
@@ -1151,7 +1151,7 @@
     el.directoryBackdrop.classList.toggle('hidden', !state.dirOpen);
     if (!state.dirOpen) return;
 
-    el.dirHostLabel.textContent = BOOT.homeHost || 'crackstreams.mx';
+    el.dirHostLabel.textContent = BOOT.homeHost || 'nbafire.net';
     if (state.dirTargetSlot !== null && state.dirTargetSlot !== undefined) {
       const targetSlot = state.slots[state.dirTargetSlot];
       el.dirDestBadge.textContent = targetSlot.state === 'idle'

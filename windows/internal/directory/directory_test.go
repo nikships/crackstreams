@@ -1,6 +1,7 @@
 package directory_test
 
 import (
+	"context"
 	"net/url"
 	"testing"
 	"time"
@@ -17,71 +18,39 @@ func mustURL(t *testing.T, raw string) *url.URL {
 	return u
 }
 
-func TestParsesLeagueCardsAndSkipsExternalAndCommentedLinks(t *testing.T) {
-	home := mustURL(t, "https://watch.example/")
-	html := `
-	<nav>
-	  <!-- <a href="/category/ufc"> UFC </a> -->
-	  <a href="/league/nflstreams">NFL</a>
-	  <a href="/league/nbaregular66">NBA</a>
-	  <a href="/league/wwestreams">WWE</a>
-	  <a href="https://partner.example/">Partner</a>
-	</nav>
-	<a class="card" href="/league/nflstreams">
-	  <div class="card-left"><img src="https://cdn.example/nfl.png" alt="NFL logo">
-	    <div class="card-content"><div class="card-title">NFL Streams</div>
-	    <div class="card-subtitle">Click to view all games</div></div></div>
-	</a>
-	<a class="card" href="/league/nbastreams">
-	  <div class="card-title">NBA Streams</div>
-	</a>
-	<a class="card" href="https://footy.example/"><div class="card-title">Soccer Streams</div></a>
-	<a class="card" href="https://www.watch.example/league/f1streams"><div class="card-title">F1 &amp; Racing Streams</div></a>`
-
-	leagues := directory.ParseLeagues(html, home)
-	wantNames := []string{"NFL", "NBA", "F1 & Racing", "WWE"}
-	if len(leagues) != len(wantNames) {
-		t.Fatalf("expected %d leagues, got %d: %+v", len(wantNames), len(leagues), leagues)
+func TestServiceListsOnlyTheNBALeague(t *testing.T) {
+	svc := directory.NewService(nil, "https://watch.example/")
+	leagues, err := svc.Leagues(context.Background(), false)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for i, name := range wantNames {
-		if leagues[i].Name != name {
-			t.Fatalf("league[%d] = %q, want %q", i, leagues[i].Name, name)
-		}
-	}
-	if leagues[0].URL != "https://watch.example/league/nflstreams" {
-		t.Fatalf("unexpected NFL URL: %s", leagues[0].URL)
-	}
-	if leagues[0].Logo != "https://cdn.example/nfl.png" {
-		t.Fatalf("unexpected NFL logo: %s", leagues[0].Logo)
-	}
-	if leagues[1].URL != "https://watch.example/league/nbastreams" {
-		t.Fatalf("expected card URL to win over nav link, got %s", leagues[1].URL)
-	}
-	if leagues[3].Logo != "" {
-		t.Fatalf("expected empty logo for WWE, got %s", leagues[3].Logo)
+	if len(leagues) != 1 || leagues[0].Name != "NBA" || leagues[0].URL != "https://watch.example/" {
+		t.Fatalf("unexpected leagues: %+v", leagues)
 	}
 }
 
-func TestParsesGameCardsWithDayHeadings(t *testing.T) {
+func TestParsesEventCardsAndSkipsExternalAndDuplicateLinks(t *testing.T) {
 	html := `
-	<h1><a href="/">NBA Streams</a> and Schedule</h1>
-	<h2>Sunday, November 1, 2026</h2>  <a class="card" href="/stream/nba-24-7-live-stream">
-	  <div class="card-title">NBA 24/7 Live Stream</div>
-	  <div class="card-subtitle">
-	    Start time: 12:00 PM ET
+	<h1 class="text-3xl font-bold">Watch Free Live NBA Streams Online</h1>
+	<!-- <a href="/event/commented-out"><h3>Gone</h3></a> -->
+	<a href="/event/miami-heat-vs-chicago-bulls" class="bg-gray-800">
+	  <img src="https://a.espncdn.com/nba.png" alt="Miami Heat vs Chicago Bulls">
+	  <div class="flex flex-col items-start">
+	    <h3 class="text-xl font-semibold text-white">
+	        Miami Heat vs Chicago Bulls        </h3>
+	<p class="text-gray-400">
+	    December 14, 2026, 8:00 PM (ET)
+	</p>
 	  </div>
 	</a>
-	<h2>Wednesday, November 11, 2026</h2>  <a class="card" href="/stream/toronto-raptors-vs-boston-celtics">
-	  <div class="card-title">Toronto Raptors vs Boston Celtics</div>
-	  <div class="card-subtitle">Start time: 7:00 PM ET</div>
-	</a>
-	<a class="card" href="/stream/o&#039;neil-vs-smith"><div class="card-title">O&#039;Neil vs Smith</div></a>
-	<a class="card" href="/stream/toronto-raptors-vs-boston-celtics"><div class="card-title">Duplicate</div></a>
-	<a class="card" href="https://ads.example/stream/game"><div class="card-title">Ad</div></a>
-	<footer><a href="/stream/nfl-redzone">crackstreams Redzone</a></footer>`
+	<a href="/event/o&#039;neil-vs-smith"><h3>O&#039;Neil vs Smith</h3></a>
+	<a href="/event/miami-heat-vs-chicago-bulls"><h3>Duplicate</h3></a>
+	<a href="https://ads.example/event/game"><h3>Ad</h3></a>
+	<a href="/articles"><h3>Articles</h3></a>
+	<a href="/nba-streams">NBA Streams</a>`
 
-	events := directory.ParseEvents(html, mustURL(t, "https://watch.example/league/nbastreams"), time.Unix(1_700_000_000, 0))
-	wantTitles := []string{"NBA 24/7 Live Stream", "Toronto Raptors vs Boston Celtics", "O'Neil vs Smith"}
+	events := directory.ParseEvents(html, mustURL(t, "https://watch.example/"), time.Unix(1_700_000_000, 0))
+	wantTitles := []string{"Miami Heat vs Chicago Bulls", "O'Neil vs Smith"}
 	if len(events) != len(wantTitles) {
 		t.Fatalf("expected %d events, got %d: %+v", len(wantTitles), len(events), events)
 	}
@@ -90,16 +59,19 @@ func TestParsesGameCardsWithDayHeadings(t *testing.T) {
 			t.Fatalf("event[%d].Title = %q, want %q", i, events[i].Title, want)
 		}
 	}
-	if events[1].StartText != "7:00 PM ET" {
-		t.Fatalf("unexpected startText: %q", events[1].StartText)
+	if events[0].URL != "https://watch.example/event/miami-heat-vs-chicago-bulls" {
+		t.Fatalf("unexpected URL: %s", events[0].URL)
 	}
-	// 7:00 PM EST on Nov 11, 2026 is 2026-11-12 00:00:00 UTC.
-	wantUTC := time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC).Unix()
-	if events[1].StartUnix == nil || *events[1].StartUnix != wantUTC {
-		t.Fatalf("unexpected StartUnix: %v (want %d)", events[1].StartUnix, wantUTC)
+	if events[0].Day != "Monday, December 14, 2026" || events[0].StartText != "8:00 PM ET" {
+		t.Fatalf("unexpected day/startText: %q / %q", events[0].Day, events[0].StartText)
 	}
-	if events[2].StartUnix != nil {
-		t.Fatalf("expected nil StartUnix for unscheduled event")
+	// 8:00 PM EST on Dec 14, 2026 is 2026-12-15 01:00:00 UTC.
+	wantUTC := time.Date(2026, 12, 15, 1, 0, 0, 0, time.UTC).Unix()
+	if events[0].StartUnix == nil || *events[0].StartUnix != wantUTC {
+		t.Fatalf("unexpected StartUnix: %v (want %d)", events[0].StartUnix, wantUTC)
+	}
+	if events[1].StartUnix != nil || events[1].Day != "" {
+		t.Fatalf("expected unscheduled event, got %+v", events[1])
 	}
 }
 

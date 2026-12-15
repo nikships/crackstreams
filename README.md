@@ -39,7 +39,7 @@ Crackstreams is a multi-platform suite of native sports stream players for **mac
 - **Borderless MPV-style window (macOS & Windows)**: Runs edge-to-edge without chrome clutter. Each pane reveals controls on hover or keyboard focus, a bottom dock switches panes and adds streams, and controls auto-hide during idle playback.
 - **Four-pane multiview**: Run 1 to 4 independent feeds simultaneously on desktop, expand any pane full-window (`⌘1`–`⌘4` / `Alt+1`–`Alt+4`), double-click for full screen, or return to the 2×2 grid (`⌘0` / `Esc`).
 - **Smart audio & one-click solo**: Pane 1 starts audible while additional panes start muted. Click a muted pane's speaker to switch sound to that game, or Option-click to mix audio across panes.
-- **Built-in Live Sports Directory**: Browse live, starting-soon, and 24/7 listings from `crackstreams.mx` with start times in your local time zone. Only same-site `/league/` and `/stream/` links are shown.
+- **Built-in Live Sports Directory**: Browse live, starting-soon, and upcoming NBA games from `nbafire.net` with start times in your local time zone. Only same-site `/event/` links are shown.
 - **Standalone Samsung TV experience**: Navigate sports and live games with the TV remote's D-pad; streams stream directly through the TV's local loopback service with adaptive bitrate and live discontinuity recovery.
 - **Resilient & secure playback**: Upstream `Referer` injection, segment unwrapping, and playlist rewriting run inside a loopback-only (`127.0.0.1`) relay gated by an unguessable per-launch token and `Host` validation.
 
@@ -99,7 +99,7 @@ See [`tv/README.md`](tv/README.md) for Partner certificate signing and sideloadi
 ```mermaid
 flowchart LR
     UI["Client UI<br/>macOS SwiftUI · Windows WebView2 · Tizen TV"]
-    Directory["StreamDirectory<br/>Same-site /league/ & /stream/ listings"]
+    Directory["StreamDirectory<br/>Same-site NBA /event/ listings"]
     Resolver["Resolver<br/>Watch page & embed -> .m3u8 + Referer"]
     Proxy["Loopback HLS Relay (127.0.0.1)<br/>Token + Host gated · segment unwrap"]
     Player["Native Player<br/>AVPlayer · hls.js · Samsung AVPlay"]

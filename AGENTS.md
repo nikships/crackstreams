@@ -43,7 +43,7 @@ Add or update XCTest cases under `Tests/`, Go tests under `windows/internal/`, o
 
 ## Playback invariants
 
-- `StreamDirectory.swift` (and `windows/internal/directory`, `tv/app/service.js`) owns site listings. Return only same-site `/league/` and `/stream/` links so ads and partner sites never reach the player, and drop responses for a league that is no longer selected. Listings hand watch-page URLs to the resolver; they never resolve playlists themselves.
+- `StreamDirectory.swift` (and `windows/internal/directory`, `tv/app/service.js`) owns site listings. The directory is NBA-only and reads same-site `/event/` cards from nbafire.net, so ads and partner sites never reach the player. Drop responses for a league that is no longer selected. Listings hand watch-page URLs to the resolver; they never resolve playlists themselves.
 - `Resolver.swift` (and `windows/internal/resolver`, `tv/app/service.js`) owns page/embed parsing and playlist validation. Accept only HTTP(S), cap resolution work, and propagate cancellation.
 - `HLSProxy.swift` (and `windows/internal/proxy`, `tv/app/service.js`) owns upstream headers and rewrites every playlist, key, initialization segment, and media segment to a loopback URL. Preserve token validation, Host validation, byte ranges, response limits, and connection cancellation. Native players require local playlist URLs and conventional media extensions; upstream `.txt` and image-wrapped segments are intentional.
 - `StreamStore.swift` owns four independent player lifecycles. Guard asynchronous callbacks with the slot generation so close, replace, and retry cannot affect a newer player. Preserve audio defaults, failure recovery, and input on rejected submissions.

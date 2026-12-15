@@ -16,14 +16,11 @@ import (
 )
 
 const (
-	DefaultHomeURL      = "https://crackstreams.mx/"
-	LiveWindow          = 4 * time.Hour
-	LinkLeadTime        = 1 * time.Hour
-	EventCacheLifetime  = 2 * time.Minute
-	LeagueCacheLifetime = 30 * time.Minute
+	DefaultHomeURL     = "https://nbafire.net/"
+	LiveWindow         = 4 * time.Hour
+	LinkLeadTime       = 1 * time.Hour
+	EventCacheLifetime = 2 * time.Minute
 )
-
-var ErrNoLeagues = errors.New("No sports were listed on the stream site.")
 
 type League struct {
 	ID   string `json:"id"`
@@ -79,14 +76,10 @@ var (
 	reTags          = regexp.MustCompile(`(?s)<[^>]+>`)
 	reSpaces        = regexp.MustCompile(`\s+`)
 	reAnchor        = regexp.MustCompile(`(?is)<a\b([^>]*)>(.*?)</a>`)
-	reHeadingOrLink = regexp.MustCompile(`(?is)<h2\b[^>]*>(.*?)</h2>|<a\b([^>]*)>(.*?)</a>`)
 	reHref          = regexp.MustCompile(`(?is)\bhref\s*=\s*["']([^"']+)["']`)
-	reClass         = regexp.MustCompile(`(?is)\bclass\s*=\s*["']([^"']*)["']`)
-	reCardTitle     = regexp.MustCompile(`(?is)class\s*=\s*["']card-title["'][^>]*>(.*?)</div>`)
-	reCardSubtitle  = regexp.MustCompile(`(?is)class\s*=\s*["']card-subtitle["'][^>]*>(.*?)</div>`)
-	reImgSrc        = regexp.MustCompile(`(?is)<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["']`)
-	reStartPrefix   = regexp.MustCompile(`(?i)^\s*start\s*time\s*:\s*`)
-	reStreamsSuffix = regexp.MustCompile(`(?i)\s+streams?$`)
+	reHeading3      = regexp.MustCompile(`(?is)<h3\b[^>]*>(.*?)</h3>`)
+	reParagraph     = regexp.MustCompile(`(?is)<p\b[^>]*>(.*?)</p>`)
+	reEventTime     = regexp.MustCompile(`^([A-Za-z]+ \d{1,2}, \d{4}),?\s*(\d{1,2}:\d{2})\s*([AaPp][Mm])\s*(?:\(?([A-Za-z]{2,4})\)?)?`)
 	reNumericEntity = regexp.MustCompile(`(?i)&#(x?[0-9a-f]+);`)
 )
 
@@ -107,125 +100,71 @@ var namedZones = map[string]string{
 	"GMT": "GMT",
 }
 
-func ParseLeagues(html string, base *url.URL) []League {
-	if base == nil {
-		return nil
-	}
-	cleaned := reComment.ReplaceAllString(html, "")
-	matches := reAnchor.FindAllStringSubmatch(cleaned, -1)
-
-	var cards []League
-	var links []League
-	for _, m := range matches {
-		a, ok := parseAnchor(m[1], m[2])
-		if !ok {
-			continue
-		}
-		u := siteURL(a.href, base, "/league/")
-		if u == nil {
-			continue
-		}
-		rawName := a.text
-		if a.title != "" {
-			rawName = a.title
-		}
-		name := cleanLeagueName(rawName)
-		if name == "" {
-			continue
-		}
-		var logo string
-		if a.image != "" {
-			if lu := webURL(a.image, base); lu != nil {
-				logo = lu.String()
-			}
-		}
-		league := League{
-			ID:   u.String(),
-			Name: name,
-			URL:  u.String(),
-			Logo: logo,
-		}
-		if a.isCard {
-			cards = append(cards, league)
-		} else {
-			links = append(links, league)
-		}
-	}
-
-	seenNames := make(map[string]bool)
-	seenURLs := make(map[string]bool)
-	combined := append(cards, links...)
-	result := make([]League, 0, len(combined))
-	for _, l := range combined {
-		keyName := strings.ToLower(l.Name)
-		if seenNames[keyName] || seenURLs[l.URL] {
-			continue
-		}
-		seenNames[keyName] = true
-		seenURLs[l.URL] = true
-		result = append(result, l)
-	}
-	return result
+// NBALeague is the only league: the site lists a single sport.
+func NBALeague(home *url.URL) League {
+	return League{ID: home.String(), Name: "NBA", URL: home.String()}
 }
 
+// ParseEvents reads game cards such as
+// <a href="/event/a-vs-b"><h3>A vs B</h3><p>December 14, 2026, 8:00 PM (ET)</p></a>.
 func ParseEvents(html string, base *url.URL, now time.Time) []Event {
 	if base == nil {
 		return nil
 	}
 	cleaned := reComment.ReplaceAllString(html, "")
-	matches := reHeadingOrLink.FindAllStringSubmatch(cleaned, -1)
-
-	var day string
 	seen := make(map[string]bool)
 	var events []Event
 
-	for _, m := range matches {
-		// Group 1 is <h2> inner HTML when matched; check whether group 2/3 matched <a>.
-		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(m[0])), "<h2") {
-			day = plainText(m[1])
+	for _, m := range reAnchor.FindAllStringSubmatch(cleaned, -1) {
+		hrefMatch := reHref.FindStringSubmatch(m[1])
+		if len(hrefMatch) < 2 {
 			continue
 		}
-		a, ok := parseAnchor(m[2], m[3])
-		if !ok || !a.isCard {
+		u := siteURL(hrefMatch[1], base, "/event/")
+		if u == nil || seen[u.String()] {
 			continue
 		}
-		u := siteURL(a.href, base, "/stream/")
-		if u == nil {
-			continue
-		}
-		urlStr := u.String()
-		if seen[urlStr] {
-			continue
-		}
-		seen[urlStr] = true
-
-		title := a.title
-		if title == "" {
-			title = a.text
+		var title string
+		if tm := reHeading3.FindStringSubmatch(m[2]); len(tm) >= 2 {
+			title = plainText(tm[1])
 		}
 		if title == "" {
 			continue
 		}
+		seen[u.String()] = true
 
-		startText := strings.TrimSpace(reStartPrefix.ReplaceAllString(a.subtitle, ""))
-		var startUnix *int64
-		if t := StartDate(day, startText); t != nil {
-			unix := t.Unix()
-			startUnix = &unix
-		}
-
-		ev := Event{
-			ID:        urlStr,
-			Title:     title,
-			URL:       urlStr,
-			Day:       day,
-			StartText: startText,
-			StartUnix: startUnix,
+		ev := Event{ID: u.String(), Title: title, URL: u.String()}
+		if pm := reParagraph.FindStringSubmatch(m[2]); len(pm) >= 2 {
+			if day, clock, ok := eventTime(plainText(pm[1])); ok {
+				ev.Day = day
+				ev.StartText = clock
+				if t := StartDate(day, clock); t != nil {
+					unix := t.Unix()
+					ev.StartUnix = &unix
+				}
+			}
 		}
 		ev.Status = ev.StatusAt(now)
 		events = append(events, ev)
 	}
 	return events
+}
+
+// eventTime splits "December 14, 2026, 8:00 PM (ET)" into a weekday heading and "8:00 PM ET".
+func eventTime(detail string) (day string, clock string, ok bool) {
+	m := reEventTime.FindStringSubmatch(detail)
+	if len(m) < 5 {
+		return "", "", false
+	}
+	date, err := time.Parse("January 2, 2006", m[1])
+	if err != nil {
+		return "", "", false
+	}
+	zone := "ET"
+	if m[4] != "" {
+		zone = strings.ToUpper(m[4])
+	}
+	return date.Format("Monday, January 2, 2006"), m[2] + " " + strings.ToUpper(m[3]) + " " + zone, true
 }
 
 func StartDate(day string, timeStr string) *time.Time {
@@ -257,56 +196,7 @@ func StartDate(day string, timeStr string) *time.Time {
 	return &utc
 }
 
-type anchor struct {
-	href     string
-	isCard   bool
-	title    string
-	subtitle string
-	image    string
-	text     string
-}
-
-func parseAnchor(attrs, inner string) (anchor, bool) {
-	hrefMatch := reHref.FindStringSubmatch(attrs)
-	if len(hrefMatch) < 2 {
-		return anchor{}, false
-	}
-	var isCard bool
-	if classMatch := reClass.FindStringSubmatch(attrs); len(classMatch) >= 2 {
-		for _, tok := range strings.Fields(classMatch[1]) {
-			if tok == "card" {
-				isCard = true
-				break
-			}
-		}
-	}
-	var title string
-	if tm := reCardTitle.FindStringSubmatch(inner); len(tm) >= 2 {
-		title = plainText(tm[1])
-	}
-	var subtitle string
-	if sm := reCardSubtitle.FindStringSubmatch(inner); len(sm) >= 2 {
-		subtitle = plainText(sm[1])
-	}
-	var image string
-	if im := reImgSrc.FindStringSubmatch(inner); len(im) >= 2 {
-		image = im[1]
-	}
-	return anchor{
-		href:     hrefMatch[1],
-		isCard:   isCard,
-		title:    title,
-		subtitle: subtitle,
-		image:    image,
-		text:     plainText(inner),
-	}, true
-}
-
-func cleanLeagueName(text string) string {
-	return strings.TrimSpace(reStreamsSuffix.ReplaceAllString(text, ""))
-}
-
-func siteURL(href string, base *url.URL, fragment string) *url.URL {
+func siteURL(href string, base *url.URL, prefix string) *url.URL {
 	u := webURL(href, base)
 	if u == nil {
 		return nil
@@ -314,7 +204,7 @@ func siteURL(href string, base *url.URL, fragment string) *url.URL {
 	if siteHost(u) != siteHost(base) {
 		return nil
 	}
-	if !strings.Contains(strings.ToLower(u.Path), fragment) {
+	if !strings.HasPrefix(strings.ToLower(u.Path), prefix) {
 		return nil
 	}
 	return u
@@ -386,10 +276,8 @@ type Service struct {
 	client *netclient.Client
 	home   *url.URL
 
-	mu            sync.Mutex
-	leagues       []League
-	leaguesAt     time.Time
-	eventsByURL   map[string]cachedEvents
+	mu          sync.Mutex
+	eventsByURL map[string]cachedEvents
 }
 
 type cachedEvents struct {
@@ -417,37 +305,12 @@ func (s *Service) HomeHost() string {
 }
 
 func (s *Service) Leagues(ctx context.Context, force bool) ([]League, error) {
-	s.mu.Lock()
-	if !force && len(s.leagues) > 0 && time.Since(s.leaguesAt) < LeagueCacheLifetime {
-		cached := append([]League(nil), s.leagues...)
-		s.mu.Unlock()
-		return cached, nil
-	}
-	stale := append([]League(nil), s.leagues...)
-	s.mu.Unlock()
-
-	body, err := s.fetchPage(ctx, s.home)
-	if err != nil {
-		if len(stale) > 0 && !force {
-			return stale, nil
-		}
-		return nil, err
-	}
-	parsed := ParseLeagues(body, s.home)
-	if len(parsed) == 0 {
-		return nil, ErrNoLeagues
-	}
-
-	s.mu.Lock()
-	s.leagues = parsed
-	s.leaguesAt = time.Now()
-	s.mu.Unlock()
-	return append([]League(nil), parsed...), nil
+	return []League{NBALeague(s.home)}, nil
 }
 
 func (s *Service) Events(ctx context.Context, leagueURL string, force bool) ([]Event, string, error) {
 	u, ok := netclient.ValidStreamURL(leagueURL)
-	if !ok || siteHost(u) != siteHost(s.home) || !strings.Contains(strings.ToLower(u.Path), "/league/") {
+	if !ok || siteHost(u) != siteHost(s.home) {
 		return nil, "", errors.New("Invalid league URL.")
 	}
 	key := u.String()
