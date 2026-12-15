@@ -121,7 +121,13 @@ func (p *HLSProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	referer := query.Get("r")
 	rangeHeader := strings.TrimSpace(r.Header.Get("Range"))
 
-	resp, err := p.client.FetchBytes(r.Context(), upstream, referer, rangeHeader, netclient.MaxSegmentBytes)
+	// A packed segment must be fetched whole; any Range is applied to the unpacked stream below.
+	packed := strings.HasSuffix(strings.ToLower(r.URL.Path), ".ts") && PackedReferers[referer]
+	fetchRange := rangeHeader
+	if packed {
+		fetchRange = ""
+	}
+	resp, err := p.client.FetchBytes(r.Context(), upstream, referer, fetchRange, netclient.MaxSegmentBytes)
 	if err != nil {
 		if errors.Is(err, r.Context().Err()) {
 			return
@@ -133,6 +139,10 @@ func (p *HLSProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		writeHeaders(w, resp.StatusCode, "application/octet-stream", 0, "")
 		return
+	}
+
+	if packed {
+		resp.Data = UnpackSegment(resp.Data)
 	}
 
 	trimmed := strings.TrimLeft(strings.TrimPrefix(string(resp.Data[:min(len(resp.Data), 64)]), "\xef\xbb\xbf"), " \t\r\n")

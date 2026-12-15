@@ -106,6 +106,21 @@ test("PNG-wrapped transport packets are unpacked without changing normal media",
     assert.equal(service.unpackSegment(truncated), truncated);
 });
 
+test("KWP1 PNG pixels are unpacked to transport packets, sync and async", async () => {
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAOElEQVR42mP0Dg94tnLDhQr3/527mYkAjOoamsykABYDAwM6aOj38ztErAZGI2OTQeYHhlEwKAAA7/8Q+qDU5foAAAAASUVORK5CYII=", "base64");
+    const packets = [0, 1].map(packet => Buffer.from([0x47, ...Array.from({ length: 187 }, (_, k) => (packet * 7 + k) % 251)]));
+    const transport = Buffer.concat(packets);
+    assert.deepEqual(service.unpackSegment(png), transport);
+    assert.deepEqual(await service.unpackSegmentAsync(png), transport);
+});
+
+test("kingdome embeds build their playlist from the channel in the embed path", () => {
+    const html = "var src=q.get('src'); if(!src){var ch=pathCh;src='https://dovomin.cyou/'+ch+'?x=.m3u8';live=true}";
+    assert.equal(service.playlistIn(html, new URL("https://kingdome.cx/new-stream-embed/web475")).href,
+        "https://dovomin.cyou/web475?x=.m3u8");
+    assert.equal(service.playlistIn(html, new URL("https://kingdome.cx/other/web475")), null);
+});
+
 test("an unchanged live window expires, but new media or an ended playlist does not", () => {
     const url = new URL("https://cdn.example/window.m3u8");
     const original = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:2538\n#EXTINF:4,\nsegment-2538.ts\n";

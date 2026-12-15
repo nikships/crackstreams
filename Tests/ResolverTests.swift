@@ -37,6 +37,15 @@ final class ResolverTests: XCTestCase {
         )
     }
 
+    func testBuildsKingdomePlaylistFromEmbedChannel() {
+        let html = #"var src=q.get('src'); if(!src){var ch=pathCh;src='https://dovomin.cyou/'+ch+'?x=.m3u8';live=true}"#
+        XCTAssertEqual(
+            Resolver.playlistURL(in: html, base: URL(string: "https://kingdome.cx/new-stream-embed/web475")!)?.absoluteString,
+            "https://dovomin.cyou/web475?x=.m3u8"
+        )
+        XCTAssertNil(Resolver.playlistURL(in: html, base: URL(string: "https://kingdome.cx/other/web475")!))
+    }
+
     func testRejectsNonHTTPSchemes() {
         let html = #"DIRECT_STREAM_URL = "javascript:alert(1)";"#
         XCTAssertNil(Resolver.playlistURL(in: html, base: URL(string: "https://embed.example")!))

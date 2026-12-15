@@ -3,9 +3,10 @@ import ImageIO
 import zlib
 
 enum PackedSegment {
-    static let referer = "https://frame.embedme.cfd/"
+    static let referers: Set<String> = ["https://frame.embedme.cfd/", "https://kingdome.cx/"]
     private static let signature = Data([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
     private static let marker = Array("TIKTIKPX".utf8)
+    private static let rawMarker = Array("KWP1".utf8)
     private static let maxPixels = 4 * 1024 * 1024
     private static let maxOutput = 32 * 1024 * 1024
 
@@ -41,6 +42,16 @@ enum PackedSegment {
         func component(_ index: Int) -> UInt8 {
             let pixel = index / 3
             return pixels[(pixel / width) * rowLength + (pixel % width) * channels + index % 3]
+        }
+        // Raw layout: "KWP1", a big-endian length, then the transport stream in row-major RGB bytes.
+        if rawMarker.enumerated().allSatisfy({ component($0.offset) == $0.element }) {
+            let length = (4..<8).reduce(0) { ($0 << 8) | Int(component($1)) }
+            guard length > 188, length <= count - 8, length <= maxOutput else { return data }
+            var stream = Data(count: length)
+            stream.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) in
+                for index in 0..<length { raw[index] = component(index + 8) }
+            }
+            return isTransportStream(stream, at: 0) ? stream : data
         }
         for (index, value) in marker.enumerated() where component(index) != value { return data }
         let length = (8..<12).reduce(0) { ($0 << 8) | Int(component($1)) }

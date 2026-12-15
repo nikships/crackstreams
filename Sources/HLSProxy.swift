@@ -124,7 +124,7 @@ final class HLSProxy: @unchecked Sendable {
         let referer = parameters["r"]
         let range = lines.dropFirst().first { $0.lowercased().hasPrefix("range:") }
             .map { $0.dropFirst("range:".count).trimmingCharacters(in: .whitespaces) }
-        let packed = path.hasSuffix(".ts") && referer == PackedSegment.referer
+        let packed = path.hasSuffix(".ts") && referer.map(PackedSegment.referers.contains) == true
 
         do {
             let (body, response) = try await Net.data(

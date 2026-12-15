@@ -70,4 +70,14 @@ final class HLSProxyTests: XCTestCase {
         let truncated = Data(packed.prefix(38))
         XCTAssertEqual(PackedSegment.unpack(truncated), truncated)
     }
+
+    func testUnpacksKWP1TransportStreamFromPNGPixels() throws {
+        let fixture = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAOElEQVR42mP0Dg94tnLDhQr3/527mYkAjOoamsykABYDAwM6aOj38ztErAZGI2OTQeYHhlEwKAAA7/8Q+qDU5foAAAAASUVORK5CYII="
+        let packed = try XCTUnwrap(Data(base64Encoded: fixture))
+        let transport = Data((0..<2).flatMap { packet in
+            [UInt8(0x47)] + (0..<187).map { UInt8(truncatingIfNeeded: (packet * 7 + $0) % 251) }
+        })
+        XCTAssertEqual(PackedSegment.unpack(packed), transport)
+        XCTAssertTrue(PackedSegment.referers.contains("https://kingdome.cx/"))
+    }
 }

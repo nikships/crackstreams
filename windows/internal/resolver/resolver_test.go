@@ -68,6 +68,17 @@ func TestExtractsDirectPlaylistAndEscapedM3U8(t *testing.T) {
 	}
 }
 
+func TestBuildsKingdomePlaylistFromEmbedChannel(t *testing.T) {
+	html := `var src=q.get('src'); if(!src){var ch=pathCh;src='https://dovomin.cyou/'+ch+'?x=.m3u8';live=true}`
+	got := resolver.PlaylistURL(html, mustURL(t, "https://kingdome.cx/new-stream-embed/web475"))
+	if got == nil || got.String() != "https://dovomin.cyou/web475?x=.m3u8" {
+		t.Fatalf("unexpected kingdome playlist: %v", got)
+	}
+	if other := resolver.PlaylistURL(html, mustURL(t, "https://kingdome.cx/other/web475")); other != nil {
+		t.Fatalf("channel rule must only apply to new-stream-embed pages: %v", other)
+	}
+}
+
 func TestRejectsNonHTTPSchemes(t *testing.T) {
 	html := `DIRECT_STREAM_URL = "javascript:alert(1)";`
 	if got := resolver.PlaylistURL(html, mustURL(t, "https://embed.example")); got != nil {

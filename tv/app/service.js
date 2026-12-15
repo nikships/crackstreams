@@ -332,8 +332,13 @@
     }
 
     function playlistIn(html, base) {
-        const match = /DIRECT_STREAM_URL\s*=\s*["']([^"']+)["']/i.exec(html)
-            || /(https?:\/\/[^"'\\\s]+\.m3u8[^"'\\\s]*)/i.exec(html);
+        const direct = /DIRECT_STREAM_URL\s*=\s*["']([^"']+)["']/i.exec(html);
+        if (direct) return webURL(direct[1], base);
+        // kingdome.cx embeds build the playlist in script: 'https://host/' + ch + '?x=.m3u8'.
+        const channel = /\/new-stream-embed\/([A-Za-z0-9_-]+)\/?$/.exec(base.pathname);
+        const built = channel && /=\s*['"](https?:\/\/[^'"]+\/)['"]\s*\+\s*ch\s*\+\s*['"](\?[^'"]*\.m3u8[^'"]*)['"]/.exec(html);
+        if (built) return webURL(built[1] + channel[1] + built[2], base);
+        const match = /(https?:\/\/[^"'\\\s]+\.m3u8[^"'\\\s]*)/i.exec(html);
         return match && webURL(match[1], base);
     }
 
@@ -469,6 +474,7 @@
     const riffSignature = Buffer.from("RIFF");
     const webpSignature = Buffer.from("WEBP");
     const pixelMarker = Buffer.from("TIKTIKPX");
+    const kwpMarker = Buffer.from("KWP1");
     const rawMarker = Buffer.from("TIKTIKRAW");
     const gzipMarker = Buffer.from("TIKTIKTSGZ");
     const unpackLimit = 32 * 1024 * 1024;
@@ -537,7 +543,18 @@
         return trailer ? { width, height, channels, chunks, trailer } : null;
     }
 
-    function extractPixelGzip(raw, width, height, channels) {
+    // "TIKTIKPX" + length + gzip, or "KWP1" + length + the transport stream itself.
+    function pixelHeader(pixels) {
+        if (pixels.length >= 8 && pixels.subarray(0, 4).equals(kwpMarker)) {
+            return { start: 8, length: pixels.readUInt32BE(4), raw: true };
+        }
+        if (pixels.length >= 12 && pixels.subarray(0, 8).equals(pixelMarker)) {
+            return { start: 12, length: pixels.readUInt32BE(8), raw: false };
+        }
+        return null;
+    }
+
+    function extractPixelPayload(raw, width, height, channels) {
         const stride = width * channels;
         const expected = (stride + 1) * height;
         if (raw.length !== expected) return null;
@@ -581,17 +598,16 @@
                 }
             }
             if (dst + rowRgb >= 12 && maxRows === height) {
-                if (!pixels.subarray(0, 8).equals(pixelMarker)) return null;
-                const length = pixels.readUInt32BE(8);
-                if (length < 2 || length > pixels.length - 12) return null;
-                maxRows = Math.min(height, Math.ceil((12 + length) / rowRgb));
-            } else if (y === 0 && rowRgb >= 8 && !pixels.subarray(0, 8).equals(pixelMarker)) {
+                const header = pixelHeader(pixels);
+                if (!header || header.length < 2 || header.length > pixels.length - header.start) return null;
+                maxRows = Math.min(height, Math.ceil((header.start + header.length) / rowRgb));
+            } else if (y === 0 && rowRgb >= 8 && !pixelHeader(pixels)) {
                 return null;
             }
         }
-        if (pixels.length < 12 || !pixels.subarray(0, 8).equals(pixelMarker)) return null;
-        const length = pixels.readUInt32BE(8);
-        return length >= 2 && length <= pixels.length - 12 ? pixels.subarray(12, 12 + length) : null;
+        const header = pixelHeader(pixels);
+        if (!header || header.length < 2 || header.length > pixels.length - header.start) return null;
+        return { raw: header.raw, data: pixels.subarray(header.start, header.start + header.length) };
     }
 
     function scanFallbackSegment(data) {
@@ -620,9 +636,9 @@
                 try {
                     const expected = (png.width * png.channels + 1) * png.height;
                     const raw = zlib.inflateSync(Buffer.concat(png.chunks), { maxOutputLength: expected });
-                    const gz = extractPixelGzip(raw, png.width, png.height, png.channels);
-                    if (gz) {
-                        const body = zlib.gunzipSync(gz, { maxOutputLength: unpackLimit });
+                    const packed = extractPixelPayload(raw, png.width, png.height, png.channels);
+                    if (packed) {
+                        const body = packed.raw ? packed.data : zlib.gunzipSync(packed.data, { maxOutputLength: unpackLimit });
                         if (transportStream(body)) return body;
                     }
                 } catch (_) {}
@@ -657,9 +673,9 @@
                 try {
                     const expected = (png.width * png.channels + 1) * png.height;
                     const raw = await inflateBuffer(Buffer.concat(png.chunks), expected);
-                    const gz = extractPixelGzip(raw, png.width, png.height, png.channels);
-                    if (gz) {
-                        const body = await gunzipBuffer(gz, unpackLimit);
+                    const packed = extractPixelPayload(raw, png.width, png.height, png.channels);
+                    if (packed) {
+                        const body = packed.raw ? packed.data : await gunzipBuffer(packed.data, unpackLimit);
                         if (transportStream(body)) return body;
                     }
                 } catch (_) {}

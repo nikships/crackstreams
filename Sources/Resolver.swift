@@ -217,10 +217,23 @@ enum Resolver {
         if let source = firstMatch(#"DIRECT_STREAM_URL\s*=\s*[\"']([^\"']+)[\"']"#, in: html) {
             return streamURL(source, relativeTo: base)
         }
+        if let url = channelPlaylistURL(in: html, base: base) { return url }
         if let source = firstMatch(#"(https?://[^\"'\s\\]+\.m3u8[^\"'\s\\]*)"#, in: html) {
             return streamURL(source, relativeTo: base)
         }
         return nil
+    }
+
+    /// kingdome.cx embeds build their playlist in script as `'https://host/' + ch + '?x=.m3u8'`,
+    /// with the channel taken from the embed path.
+    private static func channelPlaylistURL(in html: String, base: URL) -> URL? {
+        guard let channel = firstMatch(#"/new-stream-embed/([A-Za-z0-9_-]+)/?$"#, in: base.path),
+              let regex = try? NSRegularExpression(
+                pattern: #"=\s*['"](https?://[^'"]+/)['"]\s*\+\s*ch\s*\+\s*['"](\?[^'"]*\.m3u8[^'"]*)['"]"#),
+              let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
+              let prefix = Range(match.range(at: 1), in: html),
+              let suffix = Range(match.range(at: 2), in: html) else { return nil }
+        return streamURL(html[prefix] + channel + html[suffix], relativeTo: base)
     }
 
     private static func streamURL(_ source: String, relativeTo base: URL) -> URL? {

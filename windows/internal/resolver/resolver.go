@@ -30,12 +30,15 @@ var (
 )
 
 var (
-	reAllStreams     = regexp.MustCompile(`(?s)(?:const|let|var)\s+allStreams\s*=\s*(\[.*?\])\s*;`)
-	reIframeSrc      = regexp.MustCompile(`(?is)<iframe[^>]*\ssrc=["']([^"']+)["']`)
-	reDirectStream   = regexp.MustCompile(`(?s)DIRECT_STREAM_URL\s*=\s*["']([^"']+)["']`)
-	reM3U8Plain      = regexp.MustCompile(`(https?://[^"'\s\\]+\.m3u8[^"'\s\\]*)`)
-	reM3U8Escaped    = regexp.MustCompile(`(https?:\\/\\/[^"'\s]+\.m3u8[^"'\s]*)`)
-	skippedHostParts = []string{"chatango", "histats", "dtscout", "google", "doubleclick", "cloudflare"}
+	reAllStreams   = regexp.MustCompile(`(?s)(?:const|let|var)\s+allStreams\s*=\s*(\[.*?\])\s*;`)
+	reIframeSrc    = regexp.MustCompile(`(?is)<iframe[^>]*\ssrc=["']([^"']+)["']`)
+	reDirectStream = regexp.MustCompile(`(?s)DIRECT_STREAM_URL\s*=\s*["']([^"']+)["']`)
+	// kingdome.cx embeds build the playlist in script: 'https://host/' + ch + '?x=.m3u8'.
+	reChannelPlaylist = regexp.MustCompile(`=\s*['"](https?://[^'"]+/)['"]\s*\+\s*ch\s*\+\s*['"](\?[^'"]*\.m3u8[^'"]*)['"]`)
+	reEmbedChannel    = regexp.MustCompile(`/new-stream-embed/([A-Za-z0-9_-]+)/?$`)
+	reM3U8Plain       = regexp.MustCompile(`(https?://[^"'\s\\]+\.m3u8[^"'\s\\]*)`)
+	reM3U8Escaped     = regexp.MustCompile(`(https?:\\/\\/[^"'\s]+\.m3u8[^"'\s]*)`)
+	skippedHostParts  = []string{"chatango", "histats", "dtscout", "google", "doubleclick", "cloudflare"}
 )
 
 type Resolver struct {
@@ -213,6 +216,11 @@ func PlaylistURL(html string, base *url.URL) *url.URL {
 	}
 	if m := reDirectStream.FindStringSubmatch(html); len(m) >= 2 {
 		return streamURL(m[1], base)
+	}
+	if channel := reEmbedChannel.FindStringSubmatch(base.Path); len(channel) >= 2 {
+		if m := reChannelPlaylist.FindStringSubmatch(html); len(m) >= 3 {
+			return streamURL(m[1]+channel[1]+m[2], base)
+		}
 	}
 	if m := reM3U8Plain.FindStringSubmatch(html); len(m) >= 2 {
 		return streamURL(m[1], base)
