@@ -176,7 +176,7 @@ struct ContentView: View {
         Button { openBrowser(into: nil) } label: {
             HStack(spacing: 7) {
                 LiveDot(size: 6)
-                Text("Live games")
+                Text("NBA Games")
                     .font(.system(size: 12, weight: .medium))
                 Text("⌘B")
                     .font(.system(size: 10.5, weight: .medium).monospaced())
@@ -200,7 +200,7 @@ struct ContentView: View {
                 inlineWarning(message)
             } else {
                 shortcutHint("⌘L", "Paste a link")
-                shortcutHint("⌘B", "Live games")
+                shortcutHint("⌘B", "NBA Games")
                 shortcutHint("⌘1–4", "Expand a pane")
                 Text("Double-click video for full screen")
                     .foregroundStyle(.white.opacity(0.40))
@@ -374,7 +374,7 @@ struct ContentView: View {
                     .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(Theme.accent)
             }
-            DockTextButton(title: "Live games", help: "Browse live games (⌘B)", action: { openBrowser(into: nil) }) {
+            DockTextButton(title: "NBA Games", help: "Browse live games (⌘B)", action: { openBrowser(into: nil) }) {
                 LiveDot(size: 5.5)
             }
         }
@@ -424,7 +424,7 @@ struct ContentView: View {
                         .lineLimit(1)
                     Spacer(minLength: 8)
                     PalettePillButton(title: "Paste", systemName: "doc.on.clipboard", action: pasteIntoField)
-                    PalettePillButton(title: "Live games", systemName: "dot.radiowaves.left.and.right") {
+                    PalettePillButton(title: "NBA Games", systemName: "dot.radiowaves.left.and.right") {
                         openBrowser(into: nil)
                     }
                 }
@@ -946,7 +946,7 @@ private struct StreamTile: View {
                 }
 
                 HStack(spacing: 8) {
-                    tilePillButton("Live games", icon: "dot.radiowaves.left.and.right", prominent: true, action: onBrowse)
+                    tilePillButton("NBA Games", icon: "dot.radiowaves.left.and.right", prominent: true, action: onBrowse)
                     tilePillButton("Paste link", icon: "doc.on.clipboard", prominent: false, action: onPaste)
                 }
                 .padding(.top, 2)
@@ -1051,7 +1051,7 @@ private struct StreamTile: View {
 
             HStack(spacing: 8) {
                 tilePillButton("Try again", icon: "arrow.clockwise", prominent: true, action: slot.retry)
-                tilePillButton("Live games", icon: "list.bullet.rectangle", prominent: false, action: onBrowse)
+                tilePillButton("NBA Games", icon: "list.bullet.rectangle", prominent: false, action: onBrowse)
                 tilePillButton("Close", icon: "xmark", prominent: false, action: onClose)
             }
             .padding(.top, 2)

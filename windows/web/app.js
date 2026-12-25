@@ -1184,7 +1184,7 @@
           </div>`;
         el.dirSidebar.querySelector('#retryLeaguesBtn')?.addEventListener('click', () => loadLeagues(true));
       } else {
-        el.dirSidebar.innerHTML = `<div class="dir-placeholder"><div class="mini-spinner"></div><div>Loading sports…</div></div>`;
+        el.dirSidebar.innerHTML = `<div class="dir-placeholder"><div class="mini-spinner"></div><div>Loading NBA…</div></div>`;
       }
     } else {
       state.leagues.forEach((lg) => {
@@ -1243,7 +1243,7 @@
           renderDirectory();
         });
       } else {
-        el.dirEventsPane.innerHTML = `<div class="dir-placeholder"><div>No games listed right now for this sport.</div></div>`;
+        el.dirEventsPane.innerHTML = `<div class="dir-placeholder"><div>No NBA games are listed right now.</div></div>`;
       }
     } else {
       // Group by day heading
@@ -1311,7 +1311,7 @@
       el.dirFooterStatus.textContent = state.eventsWarning;
       el.dirFooterStatus.classList.add('warn');
     } else {
-      el.dirFooterStatus.textContent = 'Click Watch or double-click any matchup. Streams typically go live up to 60 minutes before kickoff.';
+      el.dirFooterStatus.textContent = 'Click Watch or double-click any matchup. Streams typically go live up to 60 minutes before tip-off.';
       el.dirFooterStatus.classList.remove('warn');
     }
   }

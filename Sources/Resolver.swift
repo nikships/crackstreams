@@ -229,11 +229,12 @@ enum Resolver {
     private static func channelPlaylistURL(in html: String, base: URL) -> URL? {
         guard let channel = firstMatch(#"/new-stream-embed/([A-Za-z0-9_-]+)/?$"#, in: base.path),
               let regex = try? NSRegularExpression(
-                pattern: #"=\s*['"](https?://[^'"]+/)['"]\s*\+\s*ch\s*\+\s*['"](\?[^'"]*\.m3u8[^'"]*)['"]"#),
+                pattern: #"['"](https?://[^'"]+/)['"]\s*\+\s*ch\s*\+\s*(?:'\?'\s*\+\s*)?(?:\([^)]*(?:\([^)]*\)[^)]*)?\)?\s*'alt=1&':'[^']*'\)\s*\+\s*)?['"](\??[^'"]*\.m3u8[^'"]*)['"]"#),
               let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
               let prefix = Range(match.range(at: 1), in: html),
               let suffix = Range(match.range(at: 2), in: html) else { return nil }
-        return streamURL(html[prefix] + channel + html[suffix], relativeTo: base)
+        let query = html[suffix].hasPrefix("?") ? "" : "?"
+        return streamURL(html[prefix] + channel + query + html[suffix], relativeTo: base)
     }
 
     private static func streamURL(_ source: String, relativeTo base: URL) -> URL? {

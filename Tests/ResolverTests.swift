@@ -43,6 +43,11 @@ final class ResolverTests: XCTestCase {
             Resolver.playlistURL(in: html, base: URL(string: "https://kingdome.cx/new-stream-embed/web475")!)?.absoluteString,
             "https://dovomin.cyou/web475?x=.m3u8"
         )
+        let alternate = #"src='https://media.example/'+ch+'?'+((_altPits&&_altPits[ch])?'alt=1&':'')+'x=.m3u8'"#
+        XCTAssertEqual(
+            Resolver.playlistURL(in: alternate, base: URL(string: "https://embed.example/new-stream-embed/game42")!)?.absoluteString,
+            "https://media.example/game42?x=.m3u8"
+        )
         XCTAssertNil(Resolver.playlistURL(in: html, base: URL(string: "https://kingdome.cx/other/web475")!))
     }
 

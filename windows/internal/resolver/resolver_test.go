@@ -74,6 +74,10 @@ func TestBuildsKingdomePlaylistFromEmbedChannel(t *testing.T) {
 	if got == nil || got.String() != "https://dovomin.cyou/web475?x=.m3u8" {
 		t.Fatalf("unexpected kingdome playlist: %v", got)
 	}
+	alternate := `src='https://media.example/'+ch+'?'+((_altPits&&_altPits[ch])?'alt=1&':'')+'x=.m3u8'`
+	if got := resolver.PlaylistURL(alternate, mustURL(t, "https://embed.example/new-stream-embed/game42")); got == nil || got.String() != "https://media.example/game42?x=.m3u8" {
+		t.Fatalf("unexpected alternate kingdome playlist: %v", got)
+	}
 	if other := resolver.PlaylistURL(html, mustURL(t, "https://kingdome.cx/other/web475")); other != nil {
 		t.Fatalf("channel rule must only apply to new-stream-embed pages: %v", other)
 	}

@@ -116,10 +116,50 @@ test("KWP1 PNG pixels are unpacked to transport packets, sync and async", async 
     assert.deepEqual(await service.unpackSegmentAsync(png), transport);
 });
 
+test("WebP playback rejects missing and unrecognized decoder binaries", async () => {
+    await assert.rejects(service.mediaDecoder(""), /Missing media decoder/);
+    await assert.rejects(service.mediaDecoder('const DECODER_BINARY = ["AGFz", "bQEAAAA="].join("");'),
+        /Unsupported media decoder/);
+});
+
+test("WebP decoding copies complete TS packets and frees the job on failure or cancellation", async () => {
+    const data = Buffer.from("fixture");
+    const memory = new WebAssembly.Memory({ initial: 1 });
+    const bytes = new Uint8Array(memory.buffer);
+    bytes[100] = bytes[288] = 0x47;
+    let released = 0, steps = 0;
+    const api = {
+        memory,
+        sh_client_media_create: size => size === data.length ? 1 : 0,
+        sh_client_media_input: () => 0,
+        sh_client_media_step: () => ++steps === 1 ? 2 : 1,
+        sh_client_media_output: () => 100,
+        sh_client_media_length: () => 376,
+        sh_client_media_destroy: () => { released++; },
+    };
+    const controller = new AbortController();
+    const result = await service.decodeAlpha(api, data, controller.signal);
+    assert.deepEqual(Buffer.from(bytes.slice(0, data.length)), data);
+    bytes[100] = 0;
+    assert.equal(result.length, 376);
+    assert.equal(result[0], 0x47);
+    await assert.rejects(service.decodeAlpha(api, data, controller.signal), /decode/);
+    api.sh_client_media_length = () => 377;
+    bytes[100] = 0x47;
+    await assert.rejects(service.decodeAlpha(api, data, controller.signal), /decode/);
+    controller.abort();
+    await assert.rejects(service.decodeAlpha(api, data, controller.signal), /decode/);
+    assert.equal(released, 4);
+    assert.equal(steps, 4);
+});
+
 test("kingdome embeds build their playlist from the channel in the embed path", () => {
     const html = "var src=q.get('src'); if(!src){var ch=pathCh;src='https://dovomin.cyou/'+ch+'?x=.m3u8';live=true}";
     assert.equal(service.playlistIn(html, new URL("https://kingdome.cx/new-stream-embed/web475")).href,
         "https://dovomin.cyou/web475?x=.m3u8");
+    const alternate = "src='https://media.example/'+ch+'?'+((_altPits&&_altPits[ch])?'alt=1&':'')+'x=.m3u8'";
+    assert.equal(service.playlistIn(alternate, new URL("https://embed.example/new-stream-embed/game42")).href,
+        "https://media.example/game42?x=.m3u8");
     assert.equal(service.playlistIn(html, new URL("https://kingdome.cx/other/web475")), null);
 });
 
@@ -319,10 +359,10 @@ test("loopback relay streams raw MPEG-TS chunks before upstream finishes sending
     const testToken = "b".repeat(64);
 
     const src = readFileSync(require.resolve("../app/service.js"), "utf8")
-        .replace("const port = 48641;", `const port = ${testPort};`)
+        .replace("__TV_PORT__", String(testPort))
         .replace('const token = "__TV_TOKEN__";', `const token = "${testToken}";`)
         .replace("|| url.port", "&& false")
-        .replace('/^(?:www\\.)?(?:nbafire\\.net|crackstreams\\.mx)$/i', '/^(?:stream\\.example)$/i')
+        .replace('/^(?:www\\.)?(?:nbafire\\.net|crackstreams\\.(?:fi|mx))$/i', '/^(?:stream\\.example)$/i')
         .replace("dns.lookup(name, { family: 4, all: true }, (failure, addresses) => {",
             '((cb) => cb(null, [{ address: "127.0.0.1", family: 4 }]))((failure, addresses) => {')
         .replace("const allowed = addresses.filter(item => publicAddress(item.address));", "const allowed = addresses;");

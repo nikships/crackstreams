@@ -1,6 +1,6 @@
 # Crackstreams for Samsung Smart TV
 
-Use the remote’s arrows and **OK** to pick a sport and game. **Back** returns from video to the same game, or exits the directory. The TV app plays one feed at a time using Samsung AVPlay; four-pane multiview remains a macOS feature.
+Use the remote’s arrows and **OK** to pick an NBA game. **Back** returns from video to the same game, or exits the directory. The TV app plays one feed at a time using Samsung AVPlay; four-pane multiview remains a macOS feature.
 
 When playback stalls, the app reconnects and looks for another feed of the same game. If it can’t recover, choose **Retry** or go back to the directory.
 
@@ -24,5 +24,7 @@ Everything runs on the TV. The widget starts its bundled Tizen service, which re
 ## Development
 
 - `app/`: Tizen manifest, remote navigation, AVPlay UI, and bundled Node service.
+- Build with `Scripts/build-tv.sh` so the manifest, widget and service share a fresh loopback port and service ID. Tizen can keep an old relay running across an update.
+- WebP alpha segments use the embed’s WebAssembly decoder. The relay checks the binary against `decoderHash` in `app/service.js` before loading it. If the provider changes the binary, verify the new decoder against live media before updating the hash.
 - Run `node --test tv/tests/*.test.cjs` to validate directory and embed parsing, signed HLS URLs, media ranges, and playback recovery.
 - `tests/preview.mjs`: Local browser preview with sample listings and a fake AVPlay implementation. Run `node tv/tests/preview.mjs` and open `http://127.0.0.1:48634/`. Test decoder behavior and actual video on the TV, not in this preview.

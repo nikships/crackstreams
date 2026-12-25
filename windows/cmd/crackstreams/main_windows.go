@@ -327,7 +327,7 @@ foreach ($p in $paths) {
   $s.TargetPath = '%s'
   $s.WorkingDirectory = '%s'
   $s.IconLocation = '%s,0'
-  $s.Description = 'Crackstreams - 4-Pane Live Sports Player'
+  $s.Description = 'Crackstreams - 4-Pane NBA Player'
   $s.Save()
 }
 `, escapedExe, escapedDir, escapedExe)

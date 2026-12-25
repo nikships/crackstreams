@@ -65,7 +65,7 @@
             try { await ping(); return; } catch (_) {}
             try {
                 const { Service } = await import("wrt:service");
-                if (!nativeService) nativeService = new Service("CrackTV001.Media");
+                if (!nativeService) nativeService = new Service(settings.service);
                 // Tizen 10 acknowledges legacy launch calls without actually starting the service.
                 Promise.resolve(nativeService.start()).catch(() => {});
             } catch (_) {
@@ -90,7 +90,7 @@
         const job = loadingList();
         const selected = league && league.url;
         if (sports.contains(document.activeElement) || events.contains(document.activeElement)) focus($("refresh"));
-        status.textContent = "Loading sports…";
+        status.textContent = "Loading NBA…";
         sports.replaceChildren();
         events.replaceChildren();
         try {
@@ -107,7 +107,7 @@
             });
             if (!list.length) {
                 league = undefined;
-                status.textContent = "No sports are listed right now.";
+                status.textContent = "NBA is not listed right now.";
                 return;
             }
             const current = list.find(sport => sport.url === selected) || list[0];
@@ -130,7 +130,7 @@
         try {
             const list = await request("games", job.signal, sport.url);
             if (job.signal.aborted) return;
-            status.textContent = list.length ? "" : "No games are listed for this sport.";
+            status.textContent = list.length ? "" : "No NBA games are listed right now.";
             list.forEach(game => {
                 const button = document.createElement("button");
                 button.className = "event";

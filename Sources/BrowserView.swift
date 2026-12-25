@@ -65,7 +65,7 @@ struct BrowserView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
-                        Text("Live Sports Directory")
+                        Text("NBA Games")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.96))
                         if liveStreamCount > 0 {
@@ -325,7 +325,7 @@ struct BrowserView: View {
             } else {
                 Image(systemName: "sparkles.tv")
                     .foregroundStyle(Theme.accent.opacity(0.75))
-                Text("Double-click a matchup or click Watch. Feeds typically go live up to an hour before kickoff.")
+                Text("Double-click a matchup or click Watch. Feeds typically go live up to an hour before tip-off.")
                     .lineLimit(1)
                     .foregroundStyle(.white.opacity(0.46))
             }

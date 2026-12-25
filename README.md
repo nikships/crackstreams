@@ -4,7 +4,7 @@
 
 # Crackstreams
 
-**Watch live HLS sports streams in native, ad-free players across macOS, Windows, and Samsung Smart TV.**<br/>
+**Watch live NBA streams in native, ad-free players across macOS, Windows, and Samsung Smart TV.**<br/>
 Zero ads. Zero popups. Zero browser overhead.
 
 [![Release](https://img.shields.io/github/v/release/nikships/crackstreams?style=for-the-badge&color=2794E8)](https://github.com/nikships/crackstreams/releases/latest)
@@ -39,8 +39,8 @@ Crackstreams is a multi-platform suite of native sports stream players for **mac
 - **Borderless MPV-style window (macOS & Windows)**: Runs edge-to-edge without chrome clutter. Each pane reveals controls on hover or keyboard focus, a bottom dock switches panes and adds streams, and controls auto-hide during idle playback.
 - **Four-pane multiview**: Run 1 to 4 independent feeds simultaneously on desktop, expand any pane full-window (`⌘1`–`⌘4` / `Alt+1`–`Alt+4`), double-click for full screen, or return to the 2×2 grid (`⌘0` / `Esc`).
 - **Smart audio & one-click solo**: Pane 1 starts audible while additional panes start muted. Click a muted pane's speaker to switch sound to that game, or Option-click to mix audio across panes.
-- **Built-in Live Sports Directory**: Browse live, starting-soon, and upcoming NBA games from `nbafire.net` with start times in your local time zone. Only same-site `/event/` links are shown.
-- **Standalone Samsung TV experience**: Navigate sports and live games with the TV remote's D-pad; streams stream directly through the TV's local loopback service with adaptive bitrate and live discontinuity recovery.
+- **Built-in NBA Games Directory**: Browse live, starting-soon, and upcoming NBA games from `nbafire.net` with start times in your local time zone. Only same-site `/event/` links are shown.
+- **Standalone Samsung TV experience**: Pick an NBA game with the remote’s D-pad. The TV’s local service prepares the stream for AVPlay, including feeds with video packed in WebP alpha channels.
 - **Resilient & secure playback**: Upstream `Referer` injection, segment unwrapping, and playlist rewriting run inside a loopback-only (`127.0.0.1`) relay gated by an unguessable per-launch token and `Host` validation.
 
 ## Keyboard Shortcuts (macOS)
@@ -48,7 +48,7 @@ Crackstreams is a multi-platform suite of native sports stream players for **mac
 | Shortcut | Action |
 |---|---|
 | `⌘L` | Toggle the Add Stream palette (`Esc` to hide) |
-| `⌘B` | Open Live Sports Directory |
+| `⌘B` | Open NBA Games |
 | `⌘1` – `⌘4` | Expand or restore pane 1–4 |
 | `⌘0` / `Esc` | Return to all four panes (and leave pane full screen) |
 | Double-click video | Toggle full screen for that pane |

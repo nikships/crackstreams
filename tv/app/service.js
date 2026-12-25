@@ -7,7 +7,7 @@
     const crypto = nodeRequire("crypto");
     const zlib = nodeRequire("zlib");
     const { URL, URLSearchParams } = nodeRequire("url");
-    const port = 48641;
+    const port = Number("__TV_PORT__") || 48641;
     const host = "127.0.0.1:" + port;
     const origin = "http://" + host;
     const home = "https://nbafire.net/";
@@ -49,7 +49,7 @@
 
     function siteURL(value, path, base = home) {
         const url = webURL(value, base);
-        return url && /^(?:www\.)?(?:nbafire\.net|crackstreams\.mx)$/i.test(url.hostname)
+        return url && /^(?:www\.)?(?:nbafire\.net|crackstreams\.(?:fi|mx))$/i.test(url.hostname)
             && url.pathname.toLowerCase().startsWith(path) ? url : null;
     }
 
@@ -316,8 +316,8 @@
         if (direct) return webURL(direct[1], base);
         // kingdome.cx embeds build the playlist in script: 'https://host/' + ch + '?x=.m3u8'.
         const channel = /\/new-stream-embed\/([A-Za-z0-9_-]+)\/?$/.exec(base.pathname);
-        const built = channel && /=\s*['"](https?:\/\/[^'"]+\/)['"]\s*\+\s*ch\s*\+\s*['"](\?[^'"]*\.m3u8[^'"]*)['"]/.exec(html);
-        if (built) return webURL(built[1] + channel[1] + built[2], base);
+        const built = channel && /['"](https?:\/\/[^'"]+\/)['"]\s*\+\s*ch\s*\+\s*(?:'\?'\s*\+\s*)?(?:\([^)]*(?:\([^)]*\)[^)]*)?\)?\s*'alt=1&':'[^']*'\)\s*\+\s*)?['"](\??[^'"]*\.m3u8[^'"]*)['"]/.exec(html);
+        if (built) return webURL(built[1] + channel[1] + (built[2].startsWith("?") ? "" : "?") + built[2], base);
         const match = /(https?:\/\/[^"'\\\s]+\.m3u8[^"'\\\s]*)/i.exec(html);
         return match && webURL(match[1], base);
     }
@@ -482,17 +482,81 @@
         return head.startsWith("#EXTM3U");
     }
 
-    function webpExifSegment(data) {
+    // Use the embed's WebAssembly media decoder for WebP alpha segments. Never execute
+    // the surrounding worker script or expose Node, files or network to the module.
+    const decoderHash = "68242283dbf327a948cbc3c18ec940cd4d1c4ba5cbbc935a42e406d33b703b0b";
+    let decoder;
+
+    async function mediaDecoder(script) {
+        const start = script.indexOf("const DECODER_BINARY = [");
+        const end = script.indexOf("].join(", start);
+        if (start < 0 || end < 0) throw error(502, "Missing media decoder.");
+        const chunks = script.slice(start, end).match(/"[A-Za-z0-9+/=]+"/g) || [];
+        const bytes = Buffer.from(chunks.map(chunk => chunk.slice(1, -1)).join(""), "base64");
+        if (crypto.createHash("sha256").update(bytes).digest("hex") !== decoderHash) {
+            throw error(502, "Unsupported media decoder.");
+        }
+        let api;
+        const invoke = (index, ...args) => api.__indirect_function_table.get(index)(...args);
+        const fail = () => { throw error(502, "Invalid WebP media."); };
+        const { instance } = await WebAssembly.instantiate(bytes, {
+            env: {
+                invoke_ii: invoke, invoke_iii: invoke, invoke_iiii: invoke,
+                invoke_vi: invoke, invoke_vii: invoke, invoke_viii: invoke,
+                exit: fail, _emscripten_throw_longjmp: fail,
+                emscripten_resize_heap(size) {
+                    if (size > 128 * 1024 * 1024) return 0;
+                    api.memory.grow(Math.ceil((size - api.memory.buffer.byteLength) / 65536));
+                    return 1;
+                },
+            },
+            wasi_snapshot_preview1: {
+                environ_sizes_get(count, length) {
+                    const view = new DataView(api.memory.buffer);
+                    view.setUint32(count, 0, true);
+                    view.setUint32(length, 0, true);
+                    return 0;
+                },
+                environ_get: () => 0, fd_close: fail, fd_write: fail, fd_seek: fail,
+            },
+        });
+        api = instance.exports;
+        api.__wasm_call_ctors();
+        return api;
+    }
+
+    async function decodeAlpha(api, data, signal) {
+        const started = Date.now();
+        const job = api.sh_client_media_create(data.length, started);
+        if (!job) throw error(502, "Media decoder capacity exceeded.");
+        try {
+            new Uint8Array(api.memory.buffer, api.sh_client_media_input(job), data.length).set(data);
+            while (!signal.aborted && Date.now() - started < 8000) {
+                const state = api.sh_client_media_step(job, Date.now());
+                if (state < 0) break;
+                if (state === 1) {
+                    const size = api.sh_client_media_length(job);
+                    if (size < 376 || size > unpackLimit || size % 188) break;
+                    const bytes = new Uint8Array(api.memory.buffer, api.sh_client_media_output(job), size);
+                    if (transportStream(bytes)) return Buffer.from(bytes);
+                    break;
+                }
+                if (state === 2) await new Promise(resolve => setImmediate(resolve));
+            }
+            throw error(502, "Couldn’t decode the WebP segment.");
+        } finally {
+            api.sh_client_media_destroy(job);
+        }
+    }
+
+    function webpChunk(data, kind) {
         if (data.length < 16 || !data.subarray(0, 4).equals(riffSignature) || !data.subarray(8, 12).equals(webpSignature)) return null;
         for (let offset = 12; offset + 8 <= data.length;) {
             const tag = data.toString("ascii", offset, offset + 4);
             const size = data.readUInt32LE(offset + 4);
             offset += 8;
             if (size > data.length - offset) return null;
-            if (tag === "EXIF") {
-                const part = data.subarray(offset, offset + size);
-                return transportStream(part) ? part : null;
-            }
+            if (tag === kind) return data.subarray(offset, offset + size);
             offset += size + (size & 1);
         }
         return null;
@@ -607,8 +671,8 @@
 
     function unpackSegment(data) {
         if (!data || !data.length || transportStream(data) || mp4Box(data)) return data;
-        const webp = webpExifSegment(data);
-        if (webp) return webp;
+        const webp = webpChunk(data, "EXIF");
+        if (webp && transportStream(webp)) return webp;
         const png = parsePng(data);
         if (png) {
             if (transportStream(png.trailer)) return png.trailer;
@@ -642,10 +706,19 @@
         return new Promise((resolve, reject) => zlib.gunzip(buf, { maxOutputLength }, (err, out) => err ? reject(err) : resolve(out)));
     }
 
-    async function unpackSegmentAsync(data) {
+    async function unpackSegmentAsync(data, referer, signal) {
         if (!data || !data.length || transportStream(data) || mp4Box(data)) return data;
-        const webp = webpExifSegment(data);
-        if (webp) return webp;
+        const webp = webpChunk(data, "EXIF");
+        if (webp && transportStream(webp)) return webp;
+        if (referer && webpChunk(data, "ALPH")) {
+            if (!decoder) {
+                const worker = new URL("/sc-decoder-worker-v3.js?v=1", referer);
+                decoder = text(worker, signal, referer, 6500)
+                    .then(result => mediaDecoder(result.text))
+                    .catch(failure => { decoder = undefined; throw failure; });
+            }
+            return decodeAlpha(await decoder, data, signal);
+        }
         const png = parsePng(data);
         if (png) {
             if (transportStream(png.trailer)) return png.trailer;
@@ -848,7 +921,7 @@
                     return await streamRemainder(response, res, prefix, mediaLimit);
                 }
                 let bytes = await readBody(response, mediaLimit, prefix, ended);
-                if (tsSegment) bytes = await unpackSegmentAsync(bytes);
+                if (tsSegment) bytes = await unpackSegmentAsync(bytes, referer, signal);
                 if (playlistPrefix(bytes)) return sendPlaylist(res, base, referer, bytes.toString("utf8"), false);
                 if (code === 206 && response.headers["content-range"]) {
                     return send(res, 206, bytes, type, false, { "Content-Range": response.headers["content-range"], "Accept-Ranges": "bytes" });
@@ -862,7 +935,7 @@
             }
 
             let bytes = await readBody(response, mediaLimit);
-            if (tsSegment) bytes = await unpackSegmentAsync(bytes);
+            if (tsSegment) bytes = await unpackSegmentAsync(bytes, referer, signal);
             if (playlistPrefix(bytes)) return sendPlaylist(res, base, referer, bytes.toString("utf8"), head);
             if (code === 206 && response.headers["content-range"]) {
                 return send(res, 206, bytes, type, head, { "Content-Range": response.headers["content-range"], "Accept-Ranges": "bytes" });
@@ -915,7 +988,7 @@
             };
         } else {
             hostModule.exports = { leagues, games, embeds, playlistIn, webURL, publicAddress, rewrite, sign, slice, eventStart,
-                resolve, unpackSegment, unpackSegmentAsync, staleLiveWindow, normalizeLivePlaylist };
+                resolve, unpackSegment, unpackSegmentAsync, mediaDecoder, decodeAlpha, staleLiveWindow, normalizeLivePlaylist };
         }
     }
 })(typeof require === "function" ? require : null, typeof module === "object" ? module : null);

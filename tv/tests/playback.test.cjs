@@ -41,7 +41,7 @@ async function launch(t, options = {}) {
     const fetch = async (address, { signal }) => {
         const url = new URL(address);
         let body;
-        if (url.pathname === "/api/leagues") body = [{ name: "NCAA", url: "https://example.org/league/ncaa" }];
+        if (url.pathname === "/api/leagues") body = [{ name: "NBA", url: "https://nbafire.net/" }];
         if (url.pathname === "/api/games") body = ["Game one", "Game two"].map(title => ({
             title, url: "https://example.org/stream/" + title.toLowerCase().replace(" ", "-"),
         }));

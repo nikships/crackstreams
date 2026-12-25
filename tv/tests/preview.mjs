@@ -45,10 +45,8 @@ createServer(async (req, res) => {
         }
         res.setHeader("Content-Type", "application/json");
         const source = url.searchParams.get("url") || "";
-        if (url.pathname === "/api/leagues") return res.end(JSON.stringify([sport("Basketball"), sport("Hockey"), sport("Racing")]));
+        if (url.pathname === "/api/leagues") return res.end(JSON.stringify([sport("NBA")]));
         if (url.pathname === "/api/games") {
-            if (source.endsWith("Hockey")) return res.end(JSON.stringify([game("Rangers vs Bruins")]));
-            if (source.endsWith("Racing")) return res.end("[]");
             return res.end(JSON.stringify([game("Lakers vs Celtics"), game("Feed unavailable")]));
         }
         if (url.pathname === "/api/play") {

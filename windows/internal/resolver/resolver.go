@@ -34,7 +34,7 @@ var (
 	reIframeSrc    = regexp.MustCompile(`(?is)<iframe[^>]*\ssrc=["']([^"']+)["']`)
 	reDirectStream = regexp.MustCompile(`(?s)DIRECT_STREAM_URL\s*=\s*["']([^"']+)["']`)
 	// kingdome.cx embeds build the playlist in script: 'https://host/' + ch + '?x=.m3u8'.
-	reChannelPlaylist = regexp.MustCompile(`=\s*['"](https?://[^'"]+/)['"]\s*\+\s*ch\s*\+\s*['"](\?[^'"]*\.m3u8[^'"]*)['"]`)
+	reChannelPlaylist = regexp.MustCompile(`['"](https?://[^'"]+/)['"]\s*\+\s*ch\s*\+\s*(?:'\?'\s*\+\s*)?(?:\([^)]*(?:\([^)]*\)[^)]*)?\)?\s*'alt=1&':'[^']*'\)\s*\+\s*)?['"](\??[^'"]*\.m3u8[^'"]*)['"]`)
 	reEmbedChannel    = regexp.MustCompile(`/new-stream-embed/([A-Za-z0-9_-]+)/?$`)
 	reM3U8Plain       = regexp.MustCompile(`(https?://[^"'\s\\]+\.m3u8[^"'\s\\]*)`)
 	reM3U8Escaped     = regexp.MustCompile(`(https?:\\/\\/[^"'\s]+\.m3u8[^"'\s]*)`)
@@ -219,7 +219,11 @@ func PlaylistURL(html string, base *url.URL) *url.URL {
 	}
 	if channel := reEmbedChannel.FindStringSubmatch(base.Path); len(channel) >= 2 {
 		if m := reChannelPlaylist.FindStringSubmatch(html); len(m) >= 3 {
-			return streamURL(m[1]+channel[1]+m[2], base)
+			query := ""
+			if !strings.HasPrefix(m[2], "?") {
+				query = "?"
+			}
+			return streamURL(m[1]+channel[1]+query+m[2], base)
 		}
 	}
 	if m := reM3U8Plain.FindStringSubmatch(html); len(m) >= 2 {

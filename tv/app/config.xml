@@ -10,14 +10,14 @@
     <tizen:privilege name="http://tizen.org/privilege/application.launch"/>
     <tizen:privilege name="http://developer.samsung.com/privilege/network.public"/>
     <tizen:allow-mixed-content>true</tizen:allow-mixed-content>
-    <tizen:service id="CrackTV001.Media">
+    <tizen:service id="__SERVICE_ID__">
         <tizen:content src="service/index.js"/>
         <tizen:name>Crackstreams HLS</tizen:name>
         <tizen:description>Resolves and relays HLS locally for the Crackstreams player</tizen:description>
     </tizen:service>
     <tizen:setting screen-orientation="landscape" context-menu="disable"
                    background-support="enable" encryption="disable"/>
-    <access origin="http://127.0.0.1:48641"/>
+    <access origin="__RELAY_ORIGIN__"/>
     <content src="index.html"/>
     <icon src="icon.png"/>
     <name>Crackstreams</name>
