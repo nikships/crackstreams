@@ -52,6 +52,90 @@ test("TV loopback URLs sign playlists, keys, maps, and nonstandard segments", ()
     assert.equal(urls[3].searchParams.get("u"), "https://cdn.example/live/part1.txt");
 });
 
+const packedOrigin = [...service.packedReferers][0];
+const fallback = "https://fallback.example/sh/cdn/hls/seg/";
+function mixedWindow(...names) {
+    return ["#EXTM3U", "#EXT-X-MEDIA-SEQUENCE:42", "#EXTINF:4,", "first.image",
+        ...names.flatMap(name => ["#EXTINF:4,", fallback + name])].join("\r\n");
+}
+
+test("missing fallbacks become gaps while signed segment URLs, timing and sequence stay intact", async () => {
+    const signal = new AbortController().signal;
+    const statuses = { a: 403, b: 200, c: 404, d: 410, e: 206 };
+    const manifest = mixedWindow(...Object.keys(statuses));
+    const closed = [];
+    const load = async (url, options) => {
+        const name = url.pathname.split("/").pop();
+        assert.equal(options.referer, packedOrigin);
+        return { response: { statusCode: statuses[name], destroy() { closed.push(name); } } };
+    };
+    const missing = await service.missingSegments(manifest, packedOrigin, signal, load);
+    assert.deepEqual(missing, new Set(["a", "c", "d"].map(id => fallback + id)));
+    const next = await service.missingSegments(manifest, packedOrigin, signal, load);
+    assert.deepEqual(next, missing);
+    assert.deepEqual(closed.sort(), Object.keys(statuses));
+
+    const base = new URL("https://media.example/live.m3u8");
+    const output = service.rewrite(manifest, base, packedOrigin, missing);
+    assert.equal(output.replaceAll("#EXT-X-GAP\n", ""), service.rewrite(manifest, base, packedOrigin));
+    const lines = output.split("\n");
+    const marked = lines.flatMap((line, i) => line === "#EXT-X-GAP" ? [new URL(lines[i + 1])] : []);
+    assert.deepEqual(marked.map(url => url.searchParams.get("u")), ["a", "c", "d"].map(id => fallback + id));
+    for (const url of marked) {
+        assert.equal(url.origin, "http://127.0.0.1:48641");
+        assert.equal(url.searchParams.get("t"), service.sign("/segment.ts", url.searchParams.get("u"), packedOrigin));
+    }
+});
+
+test("probes only the latest eight distinct fallback segments on mixed live feeds", async () => {
+    const signal = new AbortController().signal;
+    const calls = [];
+    const load = async url => {
+        calls.push(url.href);
+        return { response: { statusCode: 200, destroy() {} } };
+    };
+    const manifest = mixedWindow("skip");
+    for (const other of [manifest + "\n#EXT-X-ENDLIST", manifest + "\n#EXT-X-GAP",
+        manifest.replace("first.image", "first.ts"), manifest.replace("fallback.example", "device.local"),
+        manifest.replace("fallback.example", "127.0.0.1"), manifest.replace("https://", "http://")]) {
+        await service.missingSegments(other, packedOrigin, signal, load);
+    }
+    await service.missingSegments(manifest, "https://unrelated.example/", signal, load);
+    assert.deepEqual(calls, []);
+    const ids = Array.from({ length: 12 }, (_, i) => String(i));
+    await service.missingSegments(mixedWindow(...ids, "11"), packedOrigin, signal, load);
+    assert.deepEqual(calls, ids.slice(-8).reverse().map(id => fallback + id));
+});
+
+test("timeouts and temporary failures leave media playable and retry on the next window", async () => {
+    const signal = new AbortController().signal;
+    const manifest = mixedWindow("temporary", "timeout");
+    const first = await service.missingSegments(manifest, packedOrigin, signal, async url => {
+        if (url.href.endsWith("timeout")) throw new Error("timed out");
+        return { response: { statusCode: 503, destroy() {} } };
+    });
+    assert.equal(first.size, 0);
+    const retry = await service.missingSegments(manifest, packedOrigin, signal, async () =>
+        ({ response: { statusCode: 404, destroy() {} } }));
+    assert.equal(retry.size, 2);
+});
+
+test("closing playback or reaching the two-second budget aborts the whole probe batch", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    for (const cancel of [true, false]) {
+        const controller = new AbortController();
+        let aborted = 0;
+        const pending = service.missingSegments(mixedWindow("pending1", "pending2"), packedOrigin,
+            controller.signal, (_, { signal }) => new Promise((resolve, reject) => {
+                signal.addEventListener("abort", () => { aborted++; reject(signal.reason); }, { once: true });
+            }));
+        if (cancel) controller.abort();
+        else t.mock.timers.tick(2000);
+        assert.equal(aborted, 2);
+        assert.equal((await pending).size, 0);
+    }
+});
+
 test("local media targets and invalid byte ranges are rejected", () => {
     for (const url of ["http://2130706433/demo.m3u8", "http://[::1]/a.m3u8", "http://device.local/a.m3u8",
         "http://user:secret@example.org/foo", "file:///etc/hosts", "http://example.org:8010/a.m3u8"]) {

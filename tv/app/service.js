@@ -18,6 +18,8 @@
     const mediaLimit = 64 * 1024 * 1024;
     const liveWindows = new Map();
     const playlistStates = new Map();
+    const packedReferers = new Set(["https://frame.embedme.cfd/", "https://kingdome.cx/", "https://kingdome.top/"]);
+    const segmentStatus = new Map();
     const dnsCache = new Map();
     const httpAgent = new http.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 16, maxFreeSockets: 8 });
     const httpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 16, maxFreeSockets: 8 });
@@ -763,11 +765,65 @@
         return "/segment." + (["m4s", "mp4", "aac", "m4a", "cmfv", "cmfa", "vtt"].includes(ext) ? ext : "ts");
     }
 
-    function rewrite(playlist, base, referer) {
+    // Mixed live feeds occasionally point at a missing fallback segment. Check only
+    // the newest ones and keep their timeline slots so later media stays in sync.
+    async function missingSegments(playlist, referer, signal, load = upstream) {
+        const missing = new Set();
+        if (!packedReferers.has(referer) || !playlist.includes(".image") || !playlist.includes("/sh/cdn/hls/seg/")
+            || !/^#EXTINF:/m.test(playlist) || /^#EXT-X-(?:ENDLIST|GAP)\b/m.test(playlist)) return missing;
+
+        const targets = new Map();
+        const lines = playlist.split(/\r?\n/);
+        for (let i = lines.length - 1; i >= 0 && targets.size < 8; i--) {
+            const line = lines[i].trim();
+            if (!line.startsWith("https://") || !line.includes("/sh/cdn/hls/seg/")) continue;
+            const url = webURL(line);
+            if (url && url.pathname.startsWith("/sh/cdn/hls/seg/")) targets.set(url.href, url);
+        }
+        if (!targets.size || signal.aborted) return missing;
+
+        const deadline = new AbortController();
+        const abort = () => deadline.abort();
+        signal.addEventListener("abort", abort, { once: true });
+        const timer = setTimeout(abort, 2000);
+        try {
+            await Promise.all([...targets.values()].map(async url => {
+                const key = referer + "\n" + url.href;
+                const cached = segmentStatus.get(key);
+                if (cached && cached.expires > Date.now()) {
+                    if (cached.missing) missing.add(url.href);
+                    return;
+                }
+                // Stop at the headers. Leave timeouts and transient errors to normal playback.
+                let result;
+                try {
+                    result = await load(url, { signal: deadline.signal, referer, timeout: 2000 });
+                } catch (_) { return; }
+                const code = result.response.statusCode;
+                result.response.destroy();
+                if (deadline.signal.aborted) return;
+                const unavailable = [403, 404, 410].includes(code);
+                if (unavailable) missing.add(url.href);
+                if (unavailable || (code >= 200 && code < 300)) {
+                    segmentStatus.delete(key);
+                    segmentStatus.set(key, { missing: unavailable, expires: Date.now() + 60000 });
+                    if (segmentStatus.size > 64) segmentStatus.delete(segmentStatus.keys().next().value);
+                }
+            }));
+        } finally {
+            clearTimeout(timer);
+            signal.removeEventListener("abort", abort);
+        }
+        return missing;
+    }
+
+    function rewrite(playlist, base, referer, missing = new Set()) {
         let variant = false;
-        const link = (raw, kind) => {
+        const link = (raw, kind, segment = false) => {
             const url = webURL(raw, base);
-            return url ? relayURL(kind || mediaPath(url), url, referer) : origin + "/unavailable";
+            if (!url) return origin + "/unavailable";
+            const gap = segment && missing.has(url.href) ? "#EXT-X-GAP\n" : "";
+            return gap + relayURL(kind || mediaPath(url), url, referer);
         };
         return playlist.split(/\r?\n/).map(line => {
             const trimmed = line.trim();
@@ -775,7 +831,7 @@
             if (trimmed[0] !== "#") {
                 const path = variant || /\.m3u8(?:\?|$)/i.test(trimmed) ? "/stream.m3u8" : "";
                 variant = false;
-                return link(trimmed, path);
+                return link(trimmed, path, !path);
             }
             if (trimmed.startsWith("#EXT-X-STREAM-INF:")) variant = true;
             const path = /^#EXT-X-(?:MEDIA|I-FRAME-STREAM-INF|RENDITION-REPORT):/.test(trimmed) ? "/stream.m3u8"
@@ -804,11 +860,13 @@
         send(res, code, JSON.stringify(body), "application/json; charset=utf-8");
     }
 
-    function sendPlaylist(res, base, referer, rawText, head) {
+    async function sendPlaylist(res, base, referer, rawText, head, signal) {
         const manifest = rawText.replace(/^\ufeff/, "");
         staleLiveWindow(base, manifest);
         const normalized = normalizeLivePlaylist(base, manifest);
-        const body = rewrite(normalized, base, referer);
+        const missing = await missingSegments(normalized, referer, signal);
+        if (signal.aborted) throw signal.reason;
+        const body = rewrite(normalized, base, referer, missing);
         return send(res, 200, body, "application/vnd.apple.mpegurl", head);
     }
 
@@ -872,7 +930,7 @@
             const playlist = route.pathname.endsWith(".m3u8");
             if (playlist) {
                 const bytes = await readBody(response, textLimit);
-                if (playlistPrefix(bytes)) return sendPlaylist(res, base, referer, bytes.toString("utf8"), head);
+                if (playlistPrefix(bytes)) return await sendPlaylist(res, base, referer, bytes.toString("utf8"), head, signal);
             }
 
             const type = tsSegment ? "video/mp2t" : (response.headers["content-type"] || "application/octet-stream").replace(/[\r\n]/g, "");
@@ -898,7 +956,7 @@
                 const { prefix, ended } = await peekPrefix(response, 189);
                 if (playlistPrefix(prefix)) {
                     const bytes = await readBody(response, textLimit, prefix, ended);
-                    return sendPlaylist(res, base, referer, bytes.toString("utf8"), false);
+                    return await sendPlaylist(res, base, referer, bytes.toString("utf8"), false, signal);
                 }
                 if (rawMediaPrefix(route.pathname, prefix) && (!range || code === 206)) {
                     const upstreamLen = response.headers["content-length"];
@@ -922,7 +980,7 @@
                 }
                 let bytes = await readBody(response, mediaLimit, prefix, ended);
                 if (tsSegment) bytes = await unpackSegmentAsync(bytes, referer, signal);
-                if (playlistPrefix(bytes)) return sendPlaylist(res, base, referer, bytes.toString("utf8"), false);
+                if (playlistPrefix(bytes)) return await sendPlaylist(res, base, referer, bytes.toString("utf8"), false, signal);
                 if (code === 206 && response.headers["content-range"]) {
                     return send(res, 206, bytes, type, false, { "Content-Range": response.headers["content-range"], "Accept-Ranges": "bytes" });
                 }
@@ -936,7 +994,7 @@
 
             let bytes = await readBody(response, mediaLimit);
             if (tsSegment) bytes = await unpackSegmentAsync(bytes, referer, signal);
-            if (playlistPrefix(bytes)) return sendPlaylist(res, base, referer, bytes.toString("utf8"), head);
+            if (playlistPrefix(bytes)) return await sendPlaylist(res, base, referer, bytes.toString("utf8"), head, signal);
             if (code === 206 && response.headers["content-range"]) {
                 return send(res, 206, bytes, type, head, { "Content-Range": response.headers["content-range"], "Accept-Ranges": "bytes" });
             }
@@ -985,10 +1043,12 @@
                 httpAgent.destroy();
                 httpsAgent.destroy();
                 dnsCache.clear();
+                segmentStatus.clear();
             };
         } else {
             hostModule.exports = { leagues, games, embeds, playlistIn, webURL, publicAddress, rewrite, sign, slice, eventStart,
-                resolve, unpackSegment, unpackSegmentAsync, mediaDecoder, decodeAlpha, staleLiveWindow, normalizeLivePlaylist };
+                resolve, unpackSegment, unpackSegmentAsync, mediaDecoder, decodeAlpha, staleLiveWindow, normalizeLivePlaylist,
+                packedReferers, missingSegments };
         }
     }
 })(typeof require === "function" ? require : null, typeof module === "object" ? module : null);
