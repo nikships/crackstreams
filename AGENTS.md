@@ -60,7 +60,7 @@ Unit tests alone do not cover playback. For changes to resolution, proxying, pla
 
 Do not hardcode a resolved CDN playlist or Referer in tests; both rotate. Keep live tests out of default CI because third-party availability is unstable.
 
-Build the TV widget with `Scripts/build-tv.sh` so the manifest and player use the same per-build service ID and loopback port. Tizen can retain an old service across updates. For WebP alpha feeds, verify any new decoder binary against live playback before updating the pinned hash in `tv/app/service.js`.
+Build the TV widget with `Scripts/build-tv.sh` so the manifest and player use the same per-build service ID and loopback port. Tizen can retain an old service across updates. For WebP alpha feeds, verify any new decoder binary against live playback before updating the pinned hashes in `Sources/WebPDecoder.swift` and `tv/app/service.js`.
 
 ## Signing and releases
 

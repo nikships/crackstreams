@@ -40,7 +40,8 @@ Crackstreams is a multi-platform suite of native sports stream players for **mac
 - **Four-pane multiview**: Run 1 to 4 independent feeds simultaneously on desktop, expand any pane full-window (`⌘1`–`⌘4` / `Alt+1`–`Alt+4`), double-click for full screen, or return to the 2×2 grid (`⌘0` / `Esc`).
 - **Smart audio & one-click solo**: Pane 1 starts audible while additional panes start muted. Click a muted pane's speaker to switch sound to that game, or Option-click to mix audio across panes.
 - **Built-in NBA Games Directory**: Browse live, starting-soon, and upcoming NBA games from `nbafire.net` with start times in your local time zone. Only same-site `/event/` links are shown.
-- **Standalone Samsung TV experience**: Pick an NBA game with the remote’s D-pad. The TV’s local service prepares the stream for AVPlay, including feeds with video packed in WebP alpha channels.
+- **Standalone Samsung TV experience**: Pick an NBA game with the remote’s D-pad. The TV’s local service prepares the stream for AVPlay.
+- **WebP playback on macOS and Samsung TV** — Both relays verify the provider’s WebAssembly decoder before using it to unpack video from WebP alpha channels. The Mac app uses Apple’s JavaScriptCore and CryptoKit frameworks.
 - **Resilient & secure playback**: Upstream `Referer` injection, segment unwrapping, and playlist rewriting run inside a loopback-only (`127.0.0.1`) relay gated by an unguessable per-launch token and `Host` validation.
 
 ## Keyboard Shortcuts (macOS)

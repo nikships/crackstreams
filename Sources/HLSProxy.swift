@@ -135,7 +135,13 @@ final class HLSProxy: @unchecked Sendable {
                 return send(connection, status: code, body: Data(), head: method == "HEAD")
             }
             guard !Task.isCancelled else { return connection.cancel() }
-            let data = packed ? PackedSegment.unpack(body) : body
+            let data: Data
+            if packed, let referer, PackedSegment.hasWebPAlpha(body) {
+                data = try await WebPDecoder.shared.unpack(body, origin: referer)
+                try Task.checkCancellation()
+            } else {
+                data = packed ? PackedSegment.unpack(body) : body
+            }
 
             if String(decoding: data.prefix(7), as: UTF8.self) == "#EXTM3U" {
                 guard data.count <= Net.maximumPlaylistBytes else { throw ResolveError.responseTooLarge }

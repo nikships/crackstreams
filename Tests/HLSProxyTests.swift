@@ -80,4 +80,20 @@ final class HLSProxyTests: XCTestCase {
         XCTAssertEqual(PackedSegment.unpack(packed), transport)
         XCTAssertTrue(PackedSegment.referers.contains("https://kingdome.cx/"))
     }
+
+    func testWebPAlphaRequiresACompleteChunkAndHonorsPadding() {
+        var image = Data("RIFF".utf8) + Data([24, 0, 0, 0]) + Data("WEBP".utf8)
+        image += Data("JUNK".utf8) + Data([1, 0, 0, 0, 42, 0])
+        image += Data("ALPH".utf8) + Data([2, 0, 0, 0, 0, 1])
+        XCTAssertTrue(PackedSegment.hasWebPAlpha(image))
+        XCTAssertFalse(PackedSegment.hasWebPAlpha(image.dropLast()))
+        image[26] = 255
+        XCTAssertFalse(PackedSegment.hasWebPAlpha(image))
+        XCTAssertFalse(PackedSegment.hasWebPAlpha(Data("ALPH".utf8)))
+    }
+
+    func testRejectsMissingOrUnrecognizedWebPDecoder() {
+        XCTAssertThrowsError(try WebPDecoder.makeDecoder(script: ""))
+        XCTAssertThrowsError(try WebPDecoder.makeDecoder(script: #"const DECODER_BINARY = ["AGFz","bQEAAAA="].join("");"#))
+    }
 }

@@ -3,12 +3,28 @@ import ImageIO
 import zlib
 
 enum PackedSegment {
-    static let referers: Set<String> = ["https://frame.embedme.cfd/", "https://kingdome.cx/"]
+    static let referers: Set<String> = ["https://frame.embedme.cfd/", "https://kingdome.cx/", "https://kingdome.top/"]
     private static let signature = Data([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
     private static let marker = Array("TIKTIKPX".utf8)
     private static let rawMarker = Array("KWP1".utf8)
     private static let maxPixels = 4 * 1024 * 1024
     private static let maxOutput = 32 * 1024 * 1024
+
+    static func hasWebPAlpha(_ data: Data) -> Bool {
+        guard data.count >= 20, data.starts(with: "RIFF".utf8),
+              data[8..<12].elementsEqual("WEBP".utf8) else { return false }
+        let end = Int(int32(data, at: 4).byteSwapped) + 8
+        guard end <= data.count else { return false }
+        var offset = 12
+        while offset + 8 <= end {
+            let length = Int(int32(data, at: offset + 4).byteSwapped)
+            let next = offset + 8 + length + length % 2
+            guard next <= end else { return false }
+            if data[offset..<(offset + 4)].elementsEqual("ALPH".utf8) { return length > 1 }
+            offset = next
+        }
+        return false
+    }
 
     /// Some feeds wrap ordinary MPEG transport streams in PNG files.
     static func unpack(_ data: Data) -> Data {
