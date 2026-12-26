@@ -4,6 +4,27 @@ import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct PlaybackRecovery {
+    private var startedAt: ContinuousClock.Instant?
+    private var attempts = 0
+
+    var hasPlayed: Bool { startedAt != nil || attempts > 0 }
+
+    mutating func started(at now: ContinuousClock.Instant = .now) {
+        if startedAt == nil { startedAt = now }
+    }
+
+    // Only reconnect a previously playing feed. Limit repeated failures until playback stabilizes.
+    mutating func shouldReconnect(at now: ContinuousClock.Instant = .now) -> Bool {
+        guard hasPlayed else { return false }
+        if let startedAt, now - startedAt >= .seconds(60) { attempts = 0 }
+        startedAt = nil
+        guard attempts < 2 else { return false }
+        attempts += 1
+        return true
+    }
+}
+
 @MainActor
 final class StreamSlot: ObservableObject, Identifiable {
     enum State: Equatable {
@@ -27,8 +48,10 @@ final class StreamSlot: ObservableObject, Identifiable {
     }
 
     private var loadTask: Task<Void, Never>?
+    private var stallTask: Task<Void, Never>?
     private var generation = UUID()
     private var preferredTitle: String?
+    private var recovery = PlaybackRecovery()
     private var statusObservation: NSKeyValueObservation?
     private var timeControlObservation: NSKeyValueObservation?
     private var notificationObservers: [NSObjectProtocol] = []
@@ -40,6 +63,11 @@ final class StreamSlot: ObservableObject, Identifiable {
     var isEmpty: Bool { state == .idle }
 
     func load(_ url: URL, title preferredTitle: String? = nil) {
+        recovery = PlaybackRecovery()
+        start(url, title: preferredTitle)
+    }
+
+    private func start(_ url: URL, title preferredTitle: String?) {
         loadTask?.cancel()
         stopPlayer()
         generation = UUID()
@@ -75,7 +103,7 @@ final class StreamSlot: ObservableObject, Identifiable {
             } catch {
                 await MainActor.run {
                     guard let self, self.generation == generation else { return }
-                    self.fail(with: error.localizedDescription)
+                    self.interrupted(error.localizedDescription)
                 }
             }
         }
@@ -105,7 +133,7 @@ final class StreamSlot: ObservableObject, Identifiable {
                 case .readyToPlay:
                     self.isBuffering = player.timeControlStatus != .playing
                 case .failed:
-                    self.fail(with: item.error?.localizedDescription ?? "The live feed could not be opened.")
+                    self.interrupted(item.error?.localizedDescription ?? "The live feed could not be opened.")
                 default:
                     break
                 }
@@ -114,7 +142,15 @@ final class StreamSlot: ObservableObject, Identifiable {
         timeControlObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
             Task { @MainActor in
                 guard let self, self.generation == generation else { return }
-                self.isBuffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                self.isBuffering = waiting
+                if player.timeControlStatus == .playing { self.recovery.started() }
+                if waiting {
+                    self.watchStall(generation: generation)
+                } else {
+                    self.stallTask?.cancel()
+                    self.stallTask = nil
+                }
             }
         }
 
@@ -123,13 +159,14 @@ final class StreamSlot: ObservableObject, Identifiable {
             Task { @MainActor in
                 guard let self, self.generation == generation else { return }
                 let error = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError
-                self.fail(with: error?.localizedDescription ?? "Playback was interrupted.")
+                self.interrupted(error?.localizedDescription ?? "Playback was interrupted.")
             }
         }
         let stalled = center.addObserver(forName: .AVPlayerItemPlaybackStalled, object: item, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.generation == generation else { return }
                 self.isBuffering = true
+                self.watchStall(generation: generation)
             }
         }
         let ended = center.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
@@ -141,12 +178,33 @@ final class StreamSlot: ObservableObject, Identifiable {
         notificationObservers = [failed, stalled, ended]
     }
 
+    private func watchStall(generation: UUID) {
+        guard stallTask == nil, recovery.hasPlayed, sourceURL?.pathExtension.lowercased() != "m3u8" else { return }
+        stallTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(12)) } catch { return }
+            guard let self, self.generation == generation, !Task.isCancelled else { return }
+            self.stallTask = nil
+            if self.player?.timeControlStatus == .waitingToPlayAtSpecifiedRate {
+                self.interrupted("The live feed stopped playing.")
+            }
+        }
+    }
+
+    private func interrupted(_ message: String) {
+        guard let sourceURL, sourceURL.pathExtension.lowercased() != "m3u8",
+              recovery.shouldReconnect() else { return fail(with: message) }
+        start(sourceURL, title: preferredTitle)
+    }
+
     private func fail(with message: String) {
+        generation = UUID()
         stopPlayer()
         state = .failed(message)
     }
 
     private func stopPlayer() {
+        stallTask?.cancel()
+        stallTask = nil
         statusObservation?.invalidate()
         timeControlObservation?.invalidate()
         statusObservation = nil

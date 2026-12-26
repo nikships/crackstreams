@@ -3,6 +3,28 @@ import XCTest
 
 @MainActor
 final class StreamStoreTests: XCTestCase {
+    func testRecoveryRequiresPlaybackAndStopsAfterTwoRapidFailures() {
+        var recovery = PlaybackRecovery()
+        XCTAssertFalse(recovery.shouldReconnect())
+        recovery.started()
+        XCTAssertTrue(recovery.shouldReconnect())
+        XCTAssertTrue(recovery.shouldReconnect())
+        XCTAssertFalse(recovery.shouldReconnect())
+    }
+
+    func testStablePlaybackRestoresReconnectAttempts() {
+        var recovery = PlaybackRecovery()
+        let start = ContinuousClock.now
+        recovery.started(at: start)
+        XCTAssertTrue(recovery.shouldReconnect(at: start + .seconds(2)))
+        recovery.started(at: start + .seconds(3))
+        XCTAssertTrue(recovery.shouldReconnect(at: start + .seconds(4)))
+        recovery.started(at: start + .seconds(5))
+        XCTAssertTrue(recovery.shouldReconnect(at: start + .seconds(66)))
+        XCTAssertTrue(recovery.shouldReconnect(at: start + .seconds(67)))
+        XCTAssertFalse(recovery.shouldReconnect(at: start + .seconds(68)))
+    }
+
     func testURLValidation() {
         XCTAssertNotNil(StreamStore.validURL("https://watch.example/game"))
         XCTAssertNotNil(StreamStore.validURL("http://127.0.0.1:8080/live.m3u8"))
