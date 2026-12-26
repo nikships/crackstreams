@@ -18,7 +18,7 @@
     const stallAfter = 12000;
     const maxRefillAfter = 25000;
     const healthyAfter = 45000;
-    const maxReconnects = 2;
+    const reconnectDelays = [0, 3000, 8000, 15000, 30000, 30000];
     let league;
     let listings;
     let playback;
@@ -204,14 +204,17 @@
         release();
         playback = job;
         job.playing = false;
-        if (game.started && game.reconnects < maxReconnects) {
-            if (job.feed) game.avoid.add(job.feed);
-            game.reconnects++;
-            playbackStatus("Reconnecting…");
-            focus(stop);
+        if (game.started && game.reconnects < reconnectDelays.length) {
+            // Try other feeds first, then let the original feed recover as a manual Retry would.
+            const delay = reconnectDelays[game.reconnects++];
+            if (delay >= 8000) game.avoid.clear();
+            else if (job.feed) game.avoid.add(job.feed);
+            retry.hidden = delay < 8000;
+            playbackStatus(retry.hidden ? "Reconnecting…" : "Feed interrupted. Retrying automatically…");
+            focus(retry.hidden ? stop : retry);
             job.reconnectTimer = setTimeout(() => {
                 if (playback === job) startAttempt(game);
-            }, game.reconnects === 1 ? 0 : 3000);
+            }, delay);
             return;
         }
         retry.hidden = false;
@@ -297,8 +300,8 @@
     }
 
     function configureAvPlay() {
-        try { av.setBufferingParam("PLAYER_BUFFER_FOR_PLAY", "PLAYER_BUFFER_SIZE_IN_SECOND", 4); } catch (_) {}
-        try { av.setBufferingParam("PLAYER_BUFFER_FOR_RESUME", "PLAYER_BUFFER_SIZE_IN_SECOND", 6); } catch (_) {}
+        try { av.setBufferingParam("PLAYER_BUFFER_FOR_PLAY", "PLAYER_BUFFER_SIZE_IN_SECOND", 8); } catch (_) {}
+        try { av.setBufferingParam("PLAYER_BUFFER_FOR_RESUME", "PLAYER_BUFFER_SIZE_IN_SECOND", 10); } catch (_) {}
         try { av.setTimeoutForBuffering(20); } catch (_) {}
         try { av.setStreamingProperty("ADAPTIVE_INFO", "STARTBITRATE=AVERAGE|FIXED_MAX_RESOLUTION=1920X1080"); } catch (_) {
             try { av.setStreamingProperty("ADAPTIVE_INFO", "STARTBITRATE=AVERAGE"); } catch (_) {}

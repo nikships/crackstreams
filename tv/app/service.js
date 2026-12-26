@@ -20,6 +20,7 @@
     const playlistStates = new Map();
     const packedReferers = new Set(["https://frame.embedme.cfd/", "https://kingdome.cx/", "https://kingdome.top/"]);
     const segmentStatus = new Map();
+    let openingPlaylist;
     const dnsCache = new Map();
     const httpAgent = new http.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 16, maxFreeSockets: 8 });
     const httpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 16, maxFreeSockets: 8 });
@@ -860,13 +861,40 @@
         send(res, code, JSON.stringify(body), "application/json; charset=utf-8");
     }
 
+    // AVPlay starts about three target durations behind the last listed segment.
+    // Some live feeds publish a whole window in bursts. Expose the older part on
+    // the first GET only, then let the next refresh fill the player's reserve.
+    function startupWindow(manifest, referer) {
+        if (!packedReferers.has(referer) || !manifest.includes(".image")
+            || /^#EXT-X-(?:ENDLIST|GAP|START|PART|MAP|KEY|BYTERANGE|SKIP|STREAM-INF)\b/m.test(manifest)) return manifest;
+        const target = Number(/^#EXT-X-TARGETDURATION:(\d+)/m.exec(manifest)?.[1]);
+        const first = manifest.search(/^#EXTINF:/m);
+        if (!target || first < 0 || manifest.length > 65536) return manifest;
+        const lines = manifest.slice(first).trimEnd().split(/\r?\n/);
+        const ends = [];
+        let duration = 0;
+        if (lines.length % 2) return manifest;
+        for (let i = 0; i < lines.length; i += 2) {
+            const seconds = Number(/^#EXTINF:([\d.]+),/.exec(lines[i])?.[1]);
+            if (!seconds || !lines[i + 1] || lines[i + 1].startsWith("#")) return manifest;
+            duration += seconds;
+            ends.push(duration);
+        }
+        const end = ends.findIndex(time => time >= Math.max(12, target * 3) && Math.round(duration - time) <= 12);
+        if (end < 0 || end === ends.length - 1) return manifest;
+        return manifest.slice(0, first) + lines.slice(0, (end + 1) * 2).join("\n") + "\n";
+    }
+
     async function sendPlaylist(res, base, referer, rawText, head, signal) {
         const manifest = rawText.replace(/^\ufeff/, "");
         staleLiveWindow(base, manifest);
         const normalized = normalizeLivePlaylist(base, manifest);
-        const missing = await missingSegments(normalized, referer, signal);
+        const opening = !head && openingPlaylist === base.href;
+        if (opening) openingPlaylist = undefined;
+        const window = opening ? startupWindow(normalized, referer) : normalized;
+        const missing = await missingSegments(window, referer, signal);
         if (signal.aborted) throw signal.reason;
-        const body = rewrite(normalized, base, referer, missing);
+        const body = rewrite(window, base, referer, missing);
         return send(res, 200, body, "application/vnd.apple.mpegurl", head);
     }
 
@@ -905,6 +933,7 @@
                     if (!watch) throw error(400, "Choose a game from the directory.");
                     const avoid = new Set(route.searchParams.getAll("avoid").slice(0, 2).filter(id => /^[a-f0-9]{64}$/.test(id)));
                     const stream = await resolve(watch, signal, text, avoid);
+                    openingPlaylist = stream.url.href;
                     return json(res, 200, { url: relayURL("/stream.m3u8", stream.url, stream.referer), feed: stream.feed });
                 }
                 default:
@@ -1044,11 +1073,12 @@
                 httpsAgent.destroy();
                 dnsCache.clear();
                 segmentStatus.clear();
+                openingPlaylist = undefined;
             };
         } else {
             hostModule.exports = { leagues, games, embeds, playlistIn, webURL, publicAddress, rewrite, sign, slice, eventStart,
                 resolve, unpackSegment, unpackSegmentAsync, mediaDecoder, decodeAlpha, staleLiveWindow, normalizeLivePlaylist,
-                packedReferers, missingSegments };
+                packedReferers, missingSegments, startupWindow };
         }
     }
 })(typeof require === "function" ? require : null, typeof module === "object" ? module : null);

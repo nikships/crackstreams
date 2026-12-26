@@ -27,11 +27,12 @@ async function launch(t, options = {}) {
         };
     }
     const origin = "http://127.0.0.1:48638";
-    const plays = [], listeners = [];
+    const plays = [], listeners = [], buffers = [];
     let tick = 100, state = "NONE";
     const av = {
         open() { state = "IDLE"; }, getState: () => state, getCurrentTime: () => tick,
         setDisplayRect() {}, setDisplayMethod() {},
+        setBufferingParam(...args) { buffers.push(args); },
         setListener(value) { listeners.push(value); },
         prepareAsync(ok) { ok(); },
         play() { state = "PLAYING"; listeners.at(-1).oncurrentplaytime(tick); },
@@ -65,7 +66,7 @@ async function launch(t, options = {}) {
     elements.events.children[0].click();
     await flush();
     return {
-        elements, document, plays, listeners, av,
+        elements, document, plays, listeners, av, buffers,
         message: () => elements.playerStatus.textContent,
         emitTime(value) { tick = value; listeners.at(-1).oncurrentplaytime(value); },
         async advance(ms) { t.mock.timers.tick(ms); await flush(); },
@@ -126,21 +127,77 @@ test("a stable recovery restores the retry budget for a later outage", async t =
     assert.deepEqual(tv.plays[2].url.searchParams.getAll("avoid"), ["2".padStart(64, "0")]);
 });
 
-test("recovery stops after two failed attempts and manual Retry starts fresh", async t => {
+test("a stalled game can recover after both quick attempts fail", async t => {
+    const options = { rejectReconnect: true };
+    const tv = await launch(t, options);
+    assert.deepEqual(tv.buffers, [
+        ["PLAYER_BUFFER_FOR_PLAY", "PLAYER_BUFFER_SIZE_IN_SECOND", 8],
+        ["PLAYER_BUFFER_FOR_RESUME", "PLAYER_BUFFER_SIZE_IN_SECOND", 10],
+    ]);
+    tv.listeners[0].onerror();
+    await tv.advance(1);
+    await tv.advance(3000);
+    assert.match(tv.message(), /retrying automatically/i);
+    assert.equal(tv.elements.retry.hidden, false);
+    await tv.advance(7999);
+    assert.equal(tv.plays.length, 3);
+    options.rejectReconnect = false;
+    await tv.advance(1);
+    assert.equal(tv.plays.length, 4);
+    assert.equal(tv.plays[3].url.searchParams.has("avoid"), false);
+    assert.equal(tv.av.getState(), "PLAYING");
+    assert.equal(tv.message(), "");
+    assert.equal(tv.elements.retry.hidden, true);
+});
+
+test("manual Retry cancels the delayed reconnect and restores a fresh budget", async t => {
+    const options = { rejectReconnect: true };
+    const tv = await launch(t, options);
+    await tv.advance(13000);
+    await tv.advance(3100);
+    options.rejectReconnect = false;
+    tv.elements.retry.click();
+    await tv.flush();
+    await tv.advance(9000);
+    assert.equal(tv.plays.length, 4);
+    assert.equal(tv.plays[3].url.searchParams.has("avoid"), false);
+    assert.equal(tv.av.getState(), "PLAYING");
+});
+
+test("Back cancels automatic retries while waiting for the original feed", async t => {
+    const tv = await launch(t, { rejectReconnect: true });
+    await tv.advance(13000);
+    await tv.advance(3100);
+    assert.equal(tv.elements.retry.hidden, false);
+    await tv.back();
+    await tv.advance(90000);
+    assert.equal(tv.plays.length, 3);
+    assert.equal(tv.elements.directory.hidden, false);
+    assert.equal(tv.document.activeElement, tv.elements.events.children[0]);
+});
+
+test("recovery backs off and eventually stops for a persistent outage", async t => {
     const tv = await launch(t, { rejectReconnect: true });
     await tv.advance(13000);
     assert.equal(tv.message(), "Reconnecting…");
     await tv.advance(3100);
     assert.equal(tv.plays.length, 3);
+    for (const delay of [8000, 15000, 30000, 30000]) {
+        const count = tv.plays.length;
+        await tv.advance(delay - 1);
+        assert.equal(tv.plays.length, count);
+        await tv.advance(1);
+        assert.equal(tv.plays.length, count + 1);
+    }
     assert.match(tv.message(), /couldn’t reconnect/i);
     assert.equal(tv.elements.retry.hidden, false);
     assert.equal(tv.document.activeElement, tv.elements.retry);
     await tv.advance(60000);
-    assert.equal(tv.plays.length, 3);
+    assert.equal(tv.plays.length, 7);
     tv.elements.retry.click();
     await tv.flush();
-    assert.equal(tv.plays.length, 4);
-    assert.equal(tv.plays[3].url.searchParams.has("avoid"), false);
+    assert.equal(tv.plays.length, 8);
+    assert.equal(tv.plays[7].url.searchParams.has("avoid"), false);
 });
 
 test("Back aborts an in-flight reconnect and restores focus to the same game", async t => {

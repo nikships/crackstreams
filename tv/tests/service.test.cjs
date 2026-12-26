@@ -53,6 +53,24 @@ test("TV loopback URLs sign playlists, keys, maps, and nonstandard segments", ()
 });
 
 const packedOrigin = [...service.packedReferers][0];
+test("bursty live feeds start farther back without renumbering or changing the next refresh", () => {
+    const header = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:100\n";
+    const segments = Array.from({ length: 12 }, (_, i) => "#EXTINF:2.002,\n" + i + ".image\n");
+    const manifest = header + segments.join("");
+    const opening = service.startupWindow(manifest, packedOrigin);
+    assert.equal(opening, header + segments.slice(0, 6).join(""));
+    assert.equal(service.startupWindow(opening, packedOrigin), opening);
+    const base = new URL("https://media.example/live.m3u8");
+    assert.ok(service.rewrite(manifest, base, packedOrigin).startsWith(service.rewrite(opening, base, packedOrigin)));
+    assert.equal(service.startupWindow(manifest, "https://other.example/"), manifest);
+    for (const other of [manifest + "#EXT-X-ENDLIST\n", manifest.replace("6.image", "#EXT-X-GAP\n6.image"),
+        manifest.replace("2.image", "2.image\n#EXT-X-DISCONTINUITY"), manifest.replace("DURATION:4", "DURATION:8")]) {
+        assert.equal(service.startupWindow(other, packedOrigin), other);
+    }
+    const long = header + segments.join("").repeat(3);
+    assert.equal(service.startupWindow(long, packedOrigin).match(/#EXTINF:/g).length, 30);
+});
+
 const fallback = "https://fallback.example/sh/cdn/hls/seg/";
 function mixedWindow(...names) {
     return ["#EXTM3U", "#EXT-X-MEDIA-SEQUENCE:42", "#EXTINF:4,", "first.image",
