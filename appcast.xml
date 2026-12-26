@@ -6,6 +6,18 @@
     <description>Releases of the Crackstreams macOS app</description>
     <language>en</language>
     <item>
+      <title>Version 1.1.11</title>
+      <sparkle:version>42</sparkle:version>
+      <sparkle:shortVersionString>1.1.11</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://github.com/nikships/crackstreams/releases/tag/v1.1.11</sparkle:fullReleaseNotesLink>
+      <pubDate>Sat, 26 Dec 2026 03:53:46 +0000</pubDate>
+      <enclosure url="https://github.com/nikships/crackstreams/releases/download/v1.1.11/Crackstreams-1.1.11-universal.zip"
+                 type="application/octet-stream"
+                 sparkle:edSignature="uFYy4qo555tUHFvAH2/uOHfgaZKNeyAW4bDzh77PlkEtLVU9peTghkhEnXcXwUzQhjgSQsyM/HYp7PdK6wjqAA=="
+                 length="4245945"/>
+    </item>
+    <item>
       <title>Version 1.1.10</title>
       <sparkle:version>40</sparkle:version>
       <sparkle:shortVersionString>1.1.10</sparkle:shortVersionString>
