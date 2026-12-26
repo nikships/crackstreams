@@ -8,6 +8,7 @@ import Network
 final class HLSProxy: @unchecked Sendable {
     static let shared = HLSProxy()
 
+    private let segmentStatus = NSCache<NSString, NSNumber>()
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "com.nik.crackstreams.hls-proxy")
     private let token = UUID().uuidString + UUID().uuidString
@@ -17,6 +18,7 @@ final class HLSProxy: @unchecked Sendable {
 
     init(port: UInt16 = 0) {
         self.port = port
+        segmentStatus.countLimit = 64
     }
 
     var isRunning: Bool { listener != nil && port != 0 }
@@ -145,8 +147,13 @@ final class HLSProxy: @unchecked Sendable {
 
             if String(decoding: data.prefix(7), as: UTF8.self) == "#EXTM3U" {
                 guard data.count <= Net.maximumPlaylistBytes else { throw ResolveError.responseTooLarge }
+                let text = String(decoding: data, as: UTF8.self)
+                let missing = await missingSegments(in: text, referer: referer) {
+                    await Self.probeSegment($0, $1)
+                }
+                try Task.checkCancellation()
                 let rewritten = rewrite(
-                    playlist: String(decoding: data, as: UTF8.self), base: response.url ?? upstream, referer: referer
+                    playlist: text, base: response.url ?? upstream, referer: referer, missing: missing
                 )
                 return send(connection, status: 200, body: Data(rewritten.utf8),
                             contentType: "application/vnd.apple.mpegurl", head: method == "HEAD")
@@ -218,7 +225,49 @@ final class HLSProxy: @unchecked Sendable {
 
     // MARK: - Playlist rewriting
 
-    func rewrite(playlist: String, base: URL, referer: String?) -> String {
+    // A single rejected fallback segment can terminate AVPlayer. Preserve its duration
+    // and sequence number as a gap so the rest of the live window remains playable.
+    func missingSegments(in playlist: String, referer: String?,
+                         probe: @escaping @Sendable (URL, String) async -> Int?) async -> Set<URL> {
+        guard let referer, PackedSegment.referers.contains(referer), playlist.contains(".image"),
+              playlist.contains("/sh/cdn/hls/seg/"), playlist.contains("#EXTINF:"),
+              !playlist.contains("#EXT-X-ENDLIST"), !playlist.contains("#EXT-X-GAP") else { return [] }
+        let targets = playlist.split(whereSeparator: \.isNewline).reversed().lazy.compactMap { line -> URL? in
+            guard line.hasPrefix("https://"), line.utf8.count <= 4096,
+                  let url = URL(string: String(line)), url.path.hasPrefix("/sh/cdn/hls/seg/"),
+                  url.user == nil, url.password == nil else { return nil }
+            return url
+        }.prefix(8)
+        return await withTaskGroup(of: URL?.self) { group in
+            for url in Set(targets) {
+                group.addTask {
+                    let key = (referer + "\n" + url.absoluteString) as NSString
+                    if let cached = self.segmentStatus.object(forKey: key) {
+                        return cached.boolValue ? url : nil
+                    }
+                    guard !Task.isCancelled, let status = await probe(url, referer) else { return nil }
+                    let missing = status == 403 || status == 404 || status == 410
+                    if missing || (200..<300).contains(status) {
+                        self.segmentStatus.setObject(NSNumber(value: missing), forKey: key)
+                    }
+                    return missing ? url : nil
+                }
+            }
+            var missing = Set<URL>()
+            for await url in group { if let url { missing.insert(url) } }
+            return missing
+        }
+    }
+
+    private static func probeSegment(_ url: URL, _ referer: String) async -> Int? {
+        var request = Net.request(url, referer: referer)
+        request.timeoutInterval = 2
+        guard let (bytes, response) = try? await Net.session.bytes(for: request) else { return nil }
+        bytes.task.cancel()
+        return (response as? HTTPURLResponse)?.statusCode
+    }
+
+    func rewrite(playlist: String, base: URL, referer: String?, missing: Set<URL> = []) -> String {
         var nextIsVariant = false
         var output: [String] = []
 
@@ -235,6 +284,7 @@ final class HLSProxy: @unchecked Sendable {
                 output.append(raw)
                 continue
             }
+            if missing.contains(absolute) { output.append("#EXT-X-GAP") }
             let kind = nextIsVariant ? "m.m3u8" : "s.\(Self.segmentExtension(absolute))"
             output.append(localURL(for: absolute, referer: referer, kind: kind).absoluteString)
             nextIsVariant = false

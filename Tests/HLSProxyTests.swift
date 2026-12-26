@@ -43,6 +43,61 @@ final class HLSProxyTests: XCTestCase {
         }
     }
 
+    func testUnavailableLiveSegmentsBecomeGapsWithoutRenumbering() async throws {
+        let proxy = HLSProxy(port: 4321)
+        let origin = try XCTUnwrap(PackedSegment.referers.first)
+        let missingURL = try XCTUnwrap(URL(string: "https://fallback.example/sh/cdn/hls/seg/b"))
+        let playlist = """
+        #EXTM3U
+        #EXT-X-MEDIA-SEQUENCE:12
+        #EXTINF:4,
+        https://media.example/a.image
+        #EXTINF:4,
+        \(missingURL)
+        #EXTINF:4,
+        https://fallback.example/sh/cdn/hls/seg/c
+        """
+        let missing = await proxy.missingSegments(in: playlist, referer: origin) { url, referer in
+            XCTAssertEqual(referer, origin)
+            XCTAssertEqual(url.host, "fallback.example")
+            return url == missingURL ? 403 : 200
+        }
+        XCTAssertEqual(missing, [missingURL])
+        let output = proxy.rewrite(playlist: playlist, base: base, referer: origin, missing: missing)
+        let lines = output.components(separatedBy: "\n")
+        XCTAssertEqual(lines.filter { !$0.hasPrefix("http") }, [
+            "#EXTM3U", "#EXT-X-MEDIA-SEQUENCE:12", "#EXTINF:4,", "#EXTINF:4,", "#EXT-X-GAP", "#EXTINF:4,"
+        ])
+        XCTAssertEqual(lines.filter { $0.hasPrefix("http://127.0.0.1:4321/") }.count, 3)
+        let gapIndex = try XCTUnwrap(lines.firstIndex(of: "#EXT-X-GAP"))
+        let segment = try XCTUnwrap(lines.dropFirst(gapIndex + 1).first)
+        XCTAssertEqual(URLComponents(string: segment)?.queryItems?.first { $0.name == "u" }?.value,
+                       missingURL.absoluteString)
+        let cached = await proxy.missingSegments(in: playlist, referer: origin) { _, _ in
+            XCTFail("Repeated live windows should reuse segment status")
+            return nil
+        }
+        XCTAssertEqual(cached, missing)
+    }
+
+    func testGapDetectionIgnoresUnrelatedPlaylistsAndTransientErrors() async throws {
+        let proxy = HLSProxy(port: 4321)
+        let origin = try XCTUnwrap(PackedSegment.referers.first)
+        let playlist = "#EXTM3U\n#EXTINF:4,\na.image\n#EXTINF:4,\nhttps://fallback.example/sh/cdn/hls/seg/b\n"
+        for (text, source) in [(playlist, referer), (playlist + "#EXT-X-ENDLIST", origin),
+                               (playlist + "#EXT-X-GAP", origin)] {
+            let missing = await proxy.missingSegments(in: text, referer: source) { _, _ in
+                XCTFail("Unexpected segment probe")
+                return 403
+            }
+            XCTAssertTrue(missing.isEmpty)
+        }
+        let transient = await proxy.missingSegments(in: playlist, referer: origin) { _, _ in 503 }
+        XCTAssertTrue(transient.isEmpty)
+        let retry = await proxy.missingSegments(in: playlist, referer: origin) { _, _ in 410 }
+        XCTAssertEqual(retry.count, 1)
+    }
+
     func testLeavesInvalidAndNonMediaLinesUnchanged() {
         let proxy = HLSProxy(port: 4321)
         let playlist = "#EXTM3U\n#EXTINF:4,\njavascript:alert(1)\n"
